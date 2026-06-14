@@ -1,0 +1,270 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum RoadmapStatus {
+  PLANNED
+  IN_PROGRESS
+  DONE
+}
+
+enum TrainingStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Organization {
+  id                  String              @id @default(cuid())
+  name                String
+  industry            String
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  users               User[]
+  assessments         Assessment[]
+  workflowInventories WorkflowInventory[]
+  roadmapItems        RoadmapItem[]
+  aiTools             AiTool[]
+  policyRules         PolicyRule[]
+  clients             Client[]
+  projects            Project[]
+  promptTemplates     PromptTemplate[]
+  trainingCourses     TrainingCourse[]
+  usageRequests       UsageRequest[]
+  usageLogs           UsageLog[]
+}
+
+model User {
+  id                  String               @id @default(cuid())
+  email               String               @unique
+  password            String
+  name                String
+  department          String
+  role                Role                 @default(MEMBER)
+  organizationId      String
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAssessments  Assessment[]
+  workflowInventories WorkflowInventory[]
+  trainingCompletions TrainingCompletion[]
+  usageRequests       UsageRequest[]        @relation("ApplicantRequests")
+  reviewedRequests    UsageRequest[]        @relation("ReviewedRequests")
+  usageLogs           UsageLog[]
+}
+
+model Assessment {
+  id             String       @id @default(cuid())
+  organizationId String
+  category       String
+  score          Int
+  note           String
+  recommendation String
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+}
+
+model WorkflowInventory {
+  id              String       @id @default(cuid())
+  organizationId  String
+  department      String
+  taskName        String
+  campaignContext String
+  currentHours    Float
+  monthlyVolume   Int
+  aiOpportunity   String
+  riskNotes       String
+  priority        String
+  createdById     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy       User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+}
+
+model RoadmapItem {
+  id             String        @id @default(cuid())
+  organizationId String
+  title          String
+  phase          String
+  owner          String
+  dueDate        DateTime?
+  status         RoadmapStatus @default(PLANNED)
+  impact         String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model AiTool {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  vendor         String
+  category       String
+  approved       Boolean        @default(false)
+  useCases       String
+  riskLevel      RiskLevel      @default(MEDIUM)
+  conditions     String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  usageRequests  UsageRequest[]
+  usageLogs      UsageLog[]
+}
+
+model PolicyRule {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  category       String
+  body           String
+  severity       RiskLevel    @default(MEDIUM)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model Client {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  industry       String
+  notes          String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projects       Project[]
+}
+
+model Project {
+  id               String         @id @default(cuid())
+  organizationId   String
+  clientId         String
+  name             String
+  status           String
+  confidentialInfo String
+  notes            String
+  startsOn         DateTime?
+  endsOn           DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client           Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  usageRequests    UsageRequest[]
+  usageLogs        UsageLog[]
+}
+
+model PromptTemplate {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  workflow       String
+  category       String
+  body           String
+  caution        String
+  owner          String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  usageLogs      UsageLog[]
+}
+
+model TrainingCourse {
+  id             String               @id @default(cuid())
+  organizationId String
+  title          String
+  description    String
+  requiredFor    Role?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  completions    TrainingCompletion[]
+}
+
+model TrainingCompletion {
+  id          String         @id @default(cuid())
+  userId      String
+  courseId    String
+  status      TrainingStatus @default(NOT_STARTED)
+  completedAt DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course      TrainingCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+}
+
+model UsageRequest {
+  id              String        @id @default(cuid())
+  organizationId  String
+  applicantId     String
+  toolId          String?
+  projectId       String?
+  title           String
+  purpose         String
+  dataCategory    String
+  clientCheck     Boolean       @default(false)
+  legalCheck      Boolean       @default(false)
+  copyrightCheck  Boolean       @default(false)
+  status          RequestStatus @default(PENDING)
+  reviewedById    String?
+  rejectionReason String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  applicant       User          @relation("ApplicantRequests", fields: [applicantId], references: [id], onDelete: Cascade)
+  reviewedBy      User?         @relation("ReviewedRequests", fields: [reviewedById], references: [id], onDelete: SetNull)
+  tool            AiTool?       @relation(fields: [toolId], references: [id], onDelete: SetNull)
+  project         Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  usageLogs       UsageLog[]
+}
+
+model UsageLog {
+  id                String          @id @default(cuid())
+  organizationId    String
+  userId            String
+  requestId         String?
+  toolId            String?
+  projectId         String?
+  templateId        String?
+  workType          String
+  description       String
+  outputDestination String
+  minutesSaved      Int
+  qualityScore      Int
+  riskIncident      Boolean         @default(false)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  request           UsageRequest?   @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  tool              AiTool?         @relation(fields: [toolId], references: [id], onDelete: SetNull)
+  project           Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  template          PromptTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+}
