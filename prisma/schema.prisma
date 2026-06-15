@@ -53,6 +53,7 @@ model Organization {
   trainingCourses     TrainingCourse[]
   usageRequests       UsageRequest[]
   usageLogs           UsageLog[]
+  auditLogs           AuditLog[]
 }
 
 model User {
@@ -72,6 +73,7 @@ model User {
   usageRequests       UsageRequest[]        @relation("ApplicantRequests")
   reviewedRequests    UsageRequest[]        @relation("ReviewedRequests")
   usageLogs           UsageLog[]
+  auditLogs           AuditLog[]
 }
 
 model Assessment {
@@ -254,11 +256,15 @@ model UsageLog {
   projectId         String?
   templateId        String?
   workType          String
+  usagePurpose      String          @default("")
+  inputDataCategory String          @default("")
   description       String
   outputDestination String
   minutesSaved      Int
   qualityScore      Int
+  humanReviewed     Boolean         @default(false)
   riskIncident      Boolean         @default(false)
+  riskMemo          String          @default("")
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
   organization      Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -267,4 +273,17 @@ model UsageLog {
   tool              AiTool?         @relation(fields: [toolId], references: [id], onDelete: SetNull)
   project           Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
   template          PromptTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String?
+  action         String
+  resourceType   String
+  resourceId     String?
+  detail         String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
 }

@@ -17,6 +17,7 @@ const prisma = new PrismaClient({ adapter });
 
 async function main() {
   await prisma.usageLog.deleteMany();
+  await prisma.auditLog.deleteMany();
   await prisma.usageRequest.deleteMany();
   await prisma.trainingCompletion.deleteMany();
   await prisma.trainingCourse.deleteMany();
@@ -329,11 +330,15 @@ async function main() {
         projectId: project.id,
         templateId: template.id,
         workType: "LP",
+        usagePurpose: "LP改善提案用に、薬機法に配慮した訴求軸の初稿を作る。",
+        inputDataCategory: "匿名化した既存LP文案、公開済み商品特徴",
         description: "FV見出しとCTA周辺コピーの初稿を5案作成し、法務確認用メモも整理。",
         outputDestination: "社内提案資料",
         minutesSaved: 90,
         qualityScore: 4,
+        humanReviewed: true,
         riskIncident: false,
+        riskMemo: "薬機法観点は法務レビューへ回付済み。",
       },
       {
         organizationId: org.id,
@@ -341,11 +346,34 @@ async function main() {
         toolId: claude.id,
         projectId: project.id,
         workType: "媒体審査",
+        usagePurpose: "媒体審査NGコメントの分類と代替表現の整理。",
+        inputDataCategory: "媒体審査コメント、公開済み広告文案",
         description: "Meta広告の審査NGコメントを分類し、代替表現を整理。",
         outputDestination: "審査対応メモ",
         minutesSaved: 45,
         qualityScore: 5,
+        humanReviewed: true,
         riskIncident: false,
+        riskMemo: "媒体ポリシー最終判断はメディア局が確認。",
+      },
+    ],
+  });
+
+  await prisma.auditLog.createMany({
+    data: [
+      {
+        organizationId: org.id,
+        userId: admin.id,
+        action: "SEED_INITIALIZED",
+        resourceType: "system",
+        detail: "広告会社向けデモデータを初期化しました。",
+      },
+      {
+        organizationId: org.id,
+        userId: member.id,
+        action: "USAGE_LOG_CREATED",
+        resourceType: "usage_log",
+        detail: "LP改善提案の利用ログを作成しました。",
       },
     ],
   });

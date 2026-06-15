@@ -54,6 +54,33 @@ function refresh() {
   revalidatePath("/");
 }
 
+async function writeAuditLog({
+  organizationId,
+  userId,
+  action,
+  resourceType,
+  resourceId,
+  detail,
+}: {
+  organizationId: string;
+  userId?: string | null;
+  action: string;
+  resourceType: string;
+  resourceId?: string | null;
+  detail: string;
+}) {
+  await prisma.auditLog.create({
+    data: {
+      organizationId,
+      userId,
+      action,
+      resourceType,
+      resourceId,
+      detail,
+    },
+  });
+}
+
 export async function login(formData: FormData) {
   const email = text(formData, "email");
   const password = text(formData, "password");
@@ -69,6 +96,15 @@ export async function login(formData: FormData) {
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
+  });
+
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "LOGIN",
+    resourceType: "session",
+    resourceId: user.id,
+    detail: `${user.name} がログインしました。`,
   });
 
   redirect("/");
@@ -194,7 +230,7 @@ export async function createTool(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
 
-  await prisma.aiTool.create({
+  const tool = await prisma.aiTool.create({
     data: {
       organizationId: user.organizationId,
       name: text(formData, "name"),
@@ -205,6 +241,14 @@ export async function createTool(formData: FormData) {
       riskLevel: text(formData, "riskLevel") as RiskLevel,
       conditions: text(formData, "conditions"),
     },
+  });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "AI_TOOL_CREATED",
+    resourceType: "ai_tool",
+    resourceId: tool.id,
+    detail: `${tool.name} をAIツール台帳に登録しました。`,
   });
   refresh();
 }
@@ -213,7 +257,7 @@ export async function updateTool(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
 
-  await prisma.aiTool.update({
+  const tool = await prisma.aiTool.update({
     where: { id: text(formData, "id"), organizationId: user.organizationId },
     data: {
       name: text(formData, "name"),
@@ -225,6 +269,14 @@ export async function updateTool(formData: FormData) {
       conditions: text(formData, "conditions"),
     },
   });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "AI_TOOL_UPDATED",
+    resourceType: "ai_tool",
+    resourceId: tool.id,
+    detail: `${tool.name} のAIツール台帳を更新しました。`,
+  });
   refresh();
 }
 
@@ -232,7 +284,7 @@ export async function createPolicyRule(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
 
-  await prisma.policyRule.create({
+  const rule = await prisma.policyRule.create({
     data: {
       organizationId: user.organizationId,
       title: text(formData, "title"),
@@ -241,6 +293,14 @@ export async function createPolicyRule(formData: FormData) {
       severity: text(formData, "severity") as RiskLevel,
     },
   });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "POLICY_RULE_CREATED",
+    resourceType: "policy_rule",
+    resourceId: rule.id,
+    detail: `${rule.title} を社内AI利用ルールに登録しました。`,
+  });
   refresh();
 }
 
@@ -248,7 +308,7 @@ export async function updatePolicyRule(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
 
-  await prisma.policyRule.update({
+  const rule = await prisma.policyRule.update({
     where: { id: text(formData, "id"), organizationId: user.organizationId },
     data: {
       title: text(formData, "title"),
@@ -256,6 +316,14 @@ export async function updatePolicyRule(formData: FormData) {
       body: text(formData, "body"),
       severity: text(formData, "severity") as RiskLevel,
     },
+  });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "POLICY_RULE_UPDATED",
+    resourceType: "policy_rule",
+    resourceId: rule.id,
+    detail: `${rule.title} の社内AI利用ルールを更新しました。`,
   });
   refresh();
 }
@@ -427,7 +495,7 @@ export async function updateTrainingCompletion(formData: FormData) {
 export async function createUsageRequest(formData: FormData) {
   const user = await requireUser();
 
-  await prisma.usageRequest.create({
+  const request = await prisma.usageRequest.create({
     data: {
       organizationId: user.organizationId,
       applicantId: user.id,
@@ -441,6 +509,14 @@ export async function createUsageRequest(formData: FormData) {
       copyrightCheck: boolValue(formData, "copyrightCheck"),
     },
   });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "USAGE_REQUEST_CREATED",
+    resourceType: "usage_request",
+    resourceId: request.id,
+    detail: `${request.title} のAI利用申請を作成しました。`,
+  });
   refresh();
 }
 
@@ -449,7 +525,7 @@ export async function reviewUsageRequest(formData: FormData) {
   assertAdmin(user.role);
   const status = text(formData, "status") as RequestStatus;
 
-  await prisma.usageRequest.update({
+  const request = await prisma.usageRequest.update({
     where: { id: text(formData, "id"), organizationId: user.organizationId },
     data: {
       status,
@@ -457,27 +533,68 @@ export async function reviewUsageRequest(formData: FormData) {
       rejectionReason: status === "REJECTED" ? text(formData, "rejectionReason") : null,
     },
   });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action:
+      status === "APPROVED"
+        ? "USAGE_REQUEST_APPROVED"
+        : status === "REJECTED"
+          ? "USAGE_REQUEST_REJECTED"
+          : "USAGE_REQUEST_REVIEW_UPDATED",
+    resourceType: "usage_request",
+    resourceId: request.id,
+    detail: `${request.title} の申請ステータスを ${status} に更新しました。`,
+  });
   refresh();
 }
 
 export async function createUsageLog(formData: FormData) {
   const user = await requireUser();
+  const requestId = optionalId(formData, "requestId");
+  const request = requestId
+    ? await prisma.usageRequest.findUnique({
+        where: { id: requestId },
+        include: { project: true, tool: true },
+      })
+    : null;
 
-  await prisma.usageLog.create({
+  if (request) {
+    if (request.organizationId !== user.organizationId || request.status !== "APPROVED") {
+      throw new Error("承認済みのAI利用申請のみ利用ログに紐づけできます。");
+    }
+    if (user.role !== "ADMIN" && request.applicantId !== user.id) {
+      throw new Error("自分の承認済み申請のみ利用ログに紐づけできます。");
+    }
+  }
+
+  const log = await prisma.usageLog.create({
     data: {
       organizationId: user.organizationId,
       userId: user.id,
-      requestId: optionalId(formData, "requestId"),
-      toolId: optionalId(formData, "toolId"),
-      projectId: optionalId(formData, "projectId"),
+      requestId,
+      toolId: optionalId(formData, "toolId") ?? request?.toolId ?? null,
+      projectId: optionalId(formData, "projectId") ?? request?.projectId ?? null,
       templateId: optionalId(formData, "templateId"),
       workType: text(formData, "workType"),
+      usagePurpose: text(formData, "usagePurpose") || request?.purpose || "",
+      inputDataCategory: text(formData, "inputDataCategory") || request?.dataCategory || "",
       description: text(formData, "description"),
       outputDestination: text(formData, "outputDestination"),
       minutesSaved: numberValue(formData, "minutesSaved"),
       qualityScore: numberValue(formData, "qualityScore", 3),
+      humanReviewed: boolValue(formData, "humanReviewed"),
       riskIncident: boolValue(formData, "riskIncident"),
+      riskMemo: text(formData, "riskMemo"),
     },
+  });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "USAGE_LOG_CREATED",
+    resourceType: "usage_log",
+    resourceId: log.id,
+    detail: `${log.workType} のAI利用ログを作成しました。`,
   });
   refresh();
 }
@@ -502,12 +619,24 @@ export async function updateUsageLog(formData: FormData) {
       projectId: optionalId(formData, "projectId"),
       templateId: optionalId(formData, "templateId"),
       workType: text(formData, "workType"),
+      usagePurpose: text(formData, "usagePurpose"),
+      inputDataCategory: text(formData, "inputDataCategory"),
       description: text(formData, "description"),
       outputDestination: text(formData, "outputDestination"),
       minutesSaved: numberValue(formData, "minutesSaved"),
       qualityScore: numberValue(formData, "qualityScore", 3),
+      humanReviewed: boolValue(formData, "humanReviewed"),
       riskIncident: boolValue(formData, "riskIncident"),
+      riskMemo: text(formData, "riskMemo"),
     },
+  });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "USAGE_LOG_UPDATED",
+    resourceType: "usage_log",
+    resourceId: id,
+    detail: `${text(formData, "workType")} のAI利用ログを更新しました。`,
   });
   refresh();
 }
@@ -554,10 +683,30 @@ export async function deleteEntity(kind: EntityKind, id: string) {
       await prisma.roadmapItem.delete({ where: { id, organizationId: user.organizationId } });
       break;
     case "tool":
-      await prisma.aiTool.delete({ where: { id, organizationId: user.organizationId } });
+      {
+        const tool = await prisma.aiTool.delete({ where: { id, organizationId: user.organizationId } });
+        await writeAuditLog({
+          organizationId: user.organizationId,
+          userId: user.id,
+          action: "AI_TOOL_DELETED",
+          resourceType: "ai_tool",
+          resourceId: id,
+          detail: `${tool.name} をAIツール台帳から削除しました。`,
+        });
+      }
       break;
     case "policy":
-      await prisma.policyRule.delete({ where: { id, organizationId: user.organizationId } });
+      {
+        const rule = await prisma.policyRule.delete({ where: { id, organizationId: user.organizationId } });
+        await writeAuditLog({
+          organizationId: user.organizationId,
+          userId: user.id,
+          action: "POLICY_RULE_DELETED",
+          resourceType: "policy_rule",
+          resourceId: id,
+          detail: `${rule.title} を社内AI利用ルールから削除しました。`,
+        });
+      }
       break;
     case "client":
       await prisma.client.delete({ where: { id, organizationId: user.organizationId } });

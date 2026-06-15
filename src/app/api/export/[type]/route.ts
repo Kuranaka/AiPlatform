@@ -21,6 +21,19 @@ function csvResponse(filename: string, csv: string) {
   });
 }
 
+async function recordCsvExport(user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>, type: string) {
+  await prisma.auditLog.create({
+    data: {
+      organizationId: user.organizationId,
+      userId: user.id,
+      action: "CSV_EXPORTED",
+      resourceType: "csv_export",
+      resourceId: type,
+      detail: `${type} CSVを出力しました。`,
+    },
+  });
+}
+
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ type: string }> },
@@ -41,6 +54,7 @@ export async function GET(
       include: { user: true, tool: true, project: true, template: true, request: true },
       orderBy: { createdAt: "desc" },
     });
+    await recordCsvExport(user, type);
     return csvResponse(
       "usage-logs.csv",
       toCsv(
@@ -80,6 +94,7 @@ export async function GET(
       include: { applicant: true, reviewedBy: true, tool: true, project: true },
       orderBy: { createdAt: "desc" },
     });
+    await recordCsvExport(user, type);
     return csvResponse(
       "usage-requests.csv",
       toCsv(
@@ -133,6 +148,7 @@ export async function GET(
       grouped.set(key, current);
     }
 
+    await recordCsvExport(user, type);
     return csvResponse(
       "effectiveness.csv",
       toCsv(

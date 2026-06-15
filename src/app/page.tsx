@@ -1,13 +1,16 @@
 import type { ReactNode } from "react";
 import {
+  ArrowRight,
   BarChart3,
   Bot,
+  CalendarDays,
   CheckCircle2,
   ClipboardCheck,
   Download,
   FileText,
   GanttChartSquare,
   GraduationCap,
+  History,
   Layers3,
   Library,
   ListChecks,
@@ -219,7 +222,75 @@ function CsvLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-export default async function Home() {
+function percent(done: number, total: number) {
+  return total > 0 ? Math.round((done / total) * 100) : 0;
+}
+
+function monthStart(value?: string) {
+  if (value) {
+    return new Date(`${value}T00:00:00`);
+  }
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), 1);
+}
+
+function monthEnd(start: Date, value?: string) {
+  if (value) {
+    return new Date(`${value}T23:59:59.999`);
+  }
+  return new Date(start.getFullYear(), start.getMonth() + 1, 0, 23, 59, 59, 999);
+}
+
+function formatCurrency(value: number) {
+  return new Intl.NumberFormat("ja-JP", {
+    style: "currency",
+    currency: "JPY",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+function groupTotals<T>(
+  rows: T[],
+  keyFor: (row: T) => string,
+  valueFor: (row: T) => number = () => 1,
+) {
+  return Array.from(
+    rows.reduce((map, row) => {
+      const key = keyFor(row);
+      map.set(key, (map.get(key) ?? 0) + valueFor(row));
+      return map;
+    }, new Map<string, number>()),
+  ).sort((a, b) => b[1] - a[1]);
+}
+
+function ReportBar({ label, value, max }: { label: string; value: number; max: number }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between gap-3 text-sm">
+        <span className="truncate">{label}</span>
+        <span className="shrink-0">{value}</span>
+      </div>
+      <div className="h-2 rounded-full bg-muted">
+        <div
+          className="h-2 rounded-full bg-primary"
+          style={{ width: `${Math.max(6, Math.min(100, (value / Math.max(max, 1)) * 100))}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams?: Promise<{
+    from?: string;
+    to?: string;
+    hourlyRate?: string;
+    requestId?: string;
+  }>;
+}) {
+  const params = (await searchParams) ?? {};
   const user = await requireUser();
   const isAdmin = user.role === "ADMIN";
   const orgWhere = { organizationId: user.organizationId };
@@ -237,6 +308,7 @@ export default async function Home() {
     trainings,
     requests,
     logs,
+    auditLogs,
   ] = await Promise.all([
     prisma.user.findMany({ where: orgWhere, orderBy: { createdAt: "asc" } }),
     prisma.assessment.findMany({ where: orgWhere, orderBy: { createdAt: "desc" } }),
@@ -254,14 +326,22 @@ export default async function Home() {
     }),
     prisma.usageRequest.findMany({
       where: isAdmin ? orgWhere : { ...orgWhere, applicantId: user.id },
-      include: { applicant: true, reviewedBy: true, tool: true, project: true },
+      include: { applicant: true, reviewedBy: true, tool: true, project: { include: { client: true } } },
       orderBy: { createdAt: "desc" },
     }),
     prisma.usageLog.findMany({
       where: isAdmin ? orgWhere : { ...orgWhere, userId: user.id },
-      include: { user: true, tool: true, project: true, template: true, request: true },
+      include: { user: true, tool: true, project: { include: { client: true } }, template: true, request: true },
       orderBy: { createdAt: "desc" },
     }),
+    isAdmin
+      ? prisma.auditLog.findMany({
+          where: orgWhere,
+          include: { user: true },
+          orderBy: { createdAt: "desc" },
+          take: 80,
+        })
+      : Promise.resolve([]),
   ]);
 
   const totalMinutesSaved = logs.reduce((sum, log) => sum + log.minutesSaved, 0);
@@ -288,6 +368,88 @@ export default async function Home() {
       return map;
     }, new Map<string, number>()),
   ).sort((a, b) => b[1] - a[1]);
+  const selectedRequest = loggableRequests.find((request) => request.id === params.requestId);
+  const setupItems = [
+    { label: "AI活用診断を実施", done: assessments.length > 0, href: "#diagnosis", action: "確認する" },
+    { label: "AIツールを登録", done: tools.length > 0, href: "#tools", action: "設定する" },
+    { label: "社内AI利用ルールを登録", done: policies.length > 0, href: "#rules", action: "設定する" },
+    { label: "クライアントを登録", done: clients.length > 0, href: "#clients", action: "設定する" },
+    { label: "案件を登録", done: projects.length > 0, href: "#clients", action: "設定する" },
+    { label: "業務棚卸しを登録", done: workflows.length > 0, href: "#workflows", action: "設定する" },
+    { label: "研修を公開", done: trainings.length > 0, href: "#training", action: "確認する" },
+    { label: "プロンプトテンプレートを登録", done: templates.length > 0, href: "#templates", action: "設定する" },
+    { label: "AI利用申請を作成", done: requests.length > 0, href: "#requests", action: "確認する" },
+    { label: "AI利用ログを登録", done: logs.length > 0, href: "#logs", action: "確認する" },
+  ];
+  const setupDone = setupItems.filter((item) => item.done).length;
+  const setupProgress = percent(setupDone, setupItems.length);
+  const maturityScore =
+    assessments.length > 0
+      ? Math.round(assessments.reduce((sum, assessment) => sum + assessment.score, 0) / assessments.length)
+      : 0;
+  const highRiskToolCount = tools.filter((tool) => tool.riskLevel === "HIGH").length;
+  const highRiskPolicyCount = policies.filter((policy) => policy.severity === "HIGH").length;
+  const uncheckedRequestCount = requests.filter(
+    (request) => !request.clientCheck || !request.legalCheck || !request.copyrightCheck,
+  ).length;
+  const riskScore = Math.min(
+    100,
+    Math.round(highRiskToolCount * 18 + highRiskPolicyCount * 10 + uncheckedRequestCount * 12 + logs.filter((log) => log.riskIncident).length * 20),
+  );
+  const overallJudgement =
+    maturityScore >= 75 && riskScore <= 35
+      ? "拡大運用フェーズ"
+      : maturityScore >= 55 && riskScore <= 60
+        ? "標準化フェーズ"
+        : "初期整備フェーズ";
+  const diagnosisComment =
+    maturityScore < 55
+      ? "まずはAI利用ルールと社員研修から始めることを推奨します。"
+      : riskScore > 60
+        ? "クライアント情報・個人情報の入力禁止ルールと利用申請フローの整備を優先してください。"
+        : maturityScore >= 75 && riskScore <= 35
+          ? "業務別テンプレート整備と効果測定の強化を進める段階です。"
+          : "ルール、申請、ログを月次で振り返りながら定着を進める段階です。";
+  const currentIssues = [
+    policies.length === 0 ? "社内AI利用ルールが未整備です。" : null,
+    trainings.length === 0 || trainingRate < 80 ? "研修完了率を引き上げる余地があります。" : null,
+    uncheckedRequestCount > 0 ? "確認項目が未完了の利用申請があります。" : null,
+    logs.length === 0 ? "効果測定に使う利用ログが不足しています。" : null,
+  ].filter(Boolean);
+  const priorityActions = [
+    "未公開キャンペーン情報・個人情報の入力禁止ルールを再周知",
+    "承認済み申請から利用ログを作成し、削減時間を毎月集計",
+    "広告文案、LP、SNS、媒体審査のテンプレートを部署別に拡充",
+  ];
+  const reportStart = monthStart(params.from);
+  const reportEnd = monthEnd(reportStart, params.to);
+  const hourlyRate = Number(params.hourlyRate ?? 3000) || 3000;
+  const inPeriod = (date: Date) => date >= reportStart && date <= reportEnd;
+  const monthlyLogs = logs.filter((log) => inPeriod(log.createdAt));
+  const monthlyRequests = requests.filter((request) => inPeriod(request.createdAt));
+  const monthlyMinutesSaved = monthlyLogs.reduce((sum, log) => sum + log.minutesSaved, 0);
+  const monthlyHoursSaved = Math.round((monthlyMinutesSaved / 60) * 10) / 10;
+  const estimatedCostSaved = monthlyHoursSaved * hourlyRate;
+  const monthlyQuality =
+    monthlyLogs.length > 0
+      ? Math.round((monthlyLogs.reduce((sum, log) => sum + log.qualityScore, 0) / monthlyLogs.length) * 10) / 10
+      : 0;
+  const monthlyUsers = new Set(monthlyLogs.map((log) => log.userId)).size;
+  const monthlyHighRiskLogs = monthlyLogs.filter(
+    (log) => log.riskIncident || log.tool?.riskLevel === "HIGH",
+  ).length;
+  const monthlyUnreviewedLogs = monthlyLogs.filter((log) => !log.humanReviewed).length;
+  const monthlyWorkTypeTotals = groupTotals(monthlyLogs, (log) => log.workType, (log) => log.minutesSaved);
+  const monthlyToolTotals = groupTotals(monthlyLogs, (log) => log.tool?.name ?? "ツール未選択");
+  const monthlyTemplateTotals = groupTotals(monthlyLogs, (log) => log.template?.title ?? "テンプレート未選択");
+  const monthlyClientTotals = groupTotals(monthlyLogs, (log) => log.project?.client.name ?? "クライアント未選択");
+  const monthlyMaxMinutes = Math.max(...monthlyWorkTypeTotals.map(([, value]) => value), 1);
+  const monthlyImprovementSuggestions = [
+    monthlyUnreviewedLogs > 0 ? "人間レビュー未実施のログをレビュー済みに更新し、クライアント提出前チェックを徹底しましょう。" : null,
+    monthlyHighRiskLogs > 0 ? "高リスク利用はツール台帳の利用条件と社内ルールを再確認しましょう。" : null,
+    monthlyLogs.length < 5 ? "利用ログ件数が少ないため、承認済み申請からログ作成する運用を定着させましょう。" : null,
+    "削減時間が大きい業務のテンプレートを標準化し、研修教材へ反映しましょう。",
+  ].filter(Boolean);
 
   return (
     <main className="min-h-screen bg-background text-foreground">
@@ -305,8 +467,12 @@ export default async function Home() {
           <nav className="flex flex-wrap items-center gap-2 text-sm">
             {[
               ["#dashboard", "効果測定"],
+              ["#setup", "セットアップ"],
+              ["#diagnosis-report", "診断レポート"],
+              ["#monthly-report", "月次レポート"],
               ["#requests", "申請承認"],
               ["#logs", "利用ログ"],
+              ["#audit", "監査ログ"],
               ["#rules", "ルール"],
               ["#templates", "テンプレ"],
               ["#training", "研修"],
@@ -350,6 +516,53 @@ export default async function Home() {
             </Card>
           ))}
         </section>
+
+        {isAdmin ? (
+          <section id="setup" className="mt-4 scroll-mt-24">
+            <Card className="rounded-md">
+              <CardHeader>
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <CardTitle>AI導入セットアップ</CardTitle>
+                    <CardDescription>
+                      初回導入時に必要な設定を営業デモでも説明しやすい順序で確認できます。
+                    </CardDescription>
+                  </div>
+                  <div className="min-w-44">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">進捗</span>
+                      <span className="font-semibold">{setupProgress}%</span>
+                    </div>
+                    <div className="mt-2 h-2 rounded-full bg-muted">
+                      <div className="h-2 rounded-full bg-primary" style={{ width: `${setupProgress}%` }} />
+                    </div>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-5">
+                  {setupItems.map((item) => (
+                    <div className="rounded-md border p-3" key={item.label}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <Badge variant={item.done ? "default" : "secondary"}>
+                            {item.done ? "完了" : "未完了"}
+                          </Badge>
+                          <p className="text-sm font-medium">{item.label}</p>
+                        </div>
+                        <Button asChild size="sm" variant="ghost">
+                          <a href={item.href} title={item.action}>
+                            <ArrowRight className="size-4" aria-hidden="true" />
+                          </a>
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </section>
+        ) : null}
 
         <div className="mt-4 flex flex-wrap gap-2">
           <CsvLink href="/api/export/usage-logs" label="利用ログCSV" />
@@ -412,6 +625,180 @@ export default async function Home() {
             </Card>
           </div>
         </Panel>
+
+        <Panel
+          id="diagnosis-report"
+          title="AI導入診断レポート"
+          description="営業デモや初回提案で使えるよう、診断結果を成熟度・リスク・推奨施策として整理します。"
+          icon={<ShieldCheck className="size-4" aria-hidden="true" />}
+        >
+          <div className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr]">
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle>総合判定</CardTitle>
+                <CardDescription>{diagnosisComment}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-md border p-4">
+                    <p className="text-sm text-muted-foreground">AI導入成熟度スコア</p>
+                    <p className="mt-1 text-3xl font-semibold">{maturityScore}</p>
+                  </div>
+                  <div className="rounded-md border p-4">
+                    <p className="text-sm text-muted-foreground">AI運用リスクスコア</p>
+                    <p className="mt-1 text-3xl font-semibold">{riskScore}</p>
+                  </div>
+                </div>
+                <div className="rounded-md bg-muted p-4">
+                  <p className="text-sm text-muted-foreground">総合判定</p>
+                  <p className="mt-1 text-xl font-semibold">{overallJudgement}</p>
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle>優先対応サマリー</CardTitle>
+                <CardDescription>現在の課題から次の30日でやることまでを一枚で確認</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <p className="text-sm font-semibold">現在の課題</p>
+                  <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                    {(currentIssues.length > 0 ? currentIssues : ["大きな未整備項目はありません。効果測定とテンプレート標準化を継続しましょう。"]).map((issue) => (
+                      <li key={issue}>・{issue}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">優先対応項目</p>
+                  <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                    {priorityActions.map((action) => (
+                      <li key={action}>・{action}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">推奨ロードマップ</p>
+                  <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                    {(roadmap.length > 0 ? roadmap.slice(0, 3).map((item) => `${item.phase}: ${item.title}`) : ["Phase 1: ルール整備", "Phase 2: 研修展開", "Phase 3: 利用ログの効果測定"]).map((item) => (
+                      <li key={item}>・{item}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">推奨研修/ルール</p>
+                  <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                    <li>・{trainings[0]?.title ?? "生成AI安全利用基礎研修"}</li>
+                    <li>・{policies[0]?.title ?? "未公開キャンペーン情報の入力禁止"}</li>
+                    <li>・クライアント提出前の人間レビュー必須化</li>
+                  </ul>
+                </div>
+                <div className="md:col-span-2">
+                  <p className="text-sm font-semibold">次の30日でやること</p>
+                  <div className="mt-2 grid gap-2 md:grid-cols-3">
+                    {["承認フローを全社に周知", "研修未完了者をフォロー", "削減時間を月次レポート化"].map((item) => (
+                      <div className="rounded-md border p-3 text-sm" key={item}>{item}</div>
+                    ))}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </Panel>
+
+        {isAdmin ? (
+          <Panel
+            id="monthly-report"
+            title="月次AI活用レポート"
+            description="期間と時給単価を指定して、AI利用状況、削減時間、推定削減コスト、改善提案を確認します。"
+            icon={<CalendarDays className="size-4" aria-hidden="true" />}
+          >
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle>レポート条件</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form className="grid gap-3 md:grid-cols-4" method="get" action="/">
+                  <Field label="開始日">
+                    <TextInput name="from" type="date" defaultValue={dateInput(reportStart)} required={false} />
+                  </Field>
+                  <Field label="終了日">
+                    <TextInput name="to" type="date" defaultValue={dateInput(reportEnd)} required={false} />
+                  </Field>
+                  <Field label="時給単価(円)">
+                    <TextInput name="hourlyRate" type="number" defaultValue={hourlyRate} />
+                  </Field>
+                  <div className="flex items-end">
+                    <Button type="submit" className="w-full">集計する</Button>
+                  </div>
+                </form>
+              </CardContent>
+            </Card>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {[
+                ["AI利用件数", `${monthlyLogs.length}件`],
+                ["承認申請件数", `${monthlyRequests.length}件`],
+                ["承認件数", `${monthlyRequests.filter((request) => request.status === "APPROVED").length}件`],
+                ["却下件数", `${monthlyRequests.filter((request) => request.status === "REJECTED").length}件`],
+                ["利用ユーザー数", `${monthlyUsers}人`],
+                ["総削減時間", `${monthlyHoursSaved}h`],
+                ["推定削減コスト", formatCurrency(estimatedCostSaved)],
+                ["平均品質スコア", `${monthlyQuality}/5`],
+                ["高リスク利用件数", `${monthlyHighRiskLogs}件`],
+                ["人間レビュー未実施", `${monthlyUnreviewedLogs}件`],
+              ].map(([label, value]) => (
+                <Card className="rounded-md" key={label}>
+                  <CardContent className="p-4">
+                    <p className="text-sm text-muted-foreground">{label}</p>
+                    <p className="mt-1 text-xl font-semibold">{value}</p>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>業務別削減時間</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {monthlyWorkTypeTotals.length > 0 ? monthlyWorkTypeTotals.map(([label, value]) => (
+                    <ReportBar key={label} label={label} value={value} max={monthlyMaxMinutes} />
+                  )) : <p className="text-sm text-muted-foreground">指定期間の利用ログはありません。</p>}
+                </CardContent>
+              </Card>
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>利用内訳</CardTitle>
+                </CardHeader>
+                <CardContent className="grid gap-4 md:grid-cols-3">
+                  {[["AIツール別", monthlyToolTotals], ["テンプレート別", monthlyTemplateTotals], ["クライアント別", monthlyClientTotals]].map(([title, rows]) => (
+                    <div key={String(title)}>
+                      <p className="text-sm font-semibold">{String(title)}</p>
+                      <div className="mt-2 space-y-2 text-sm text-muted-foreground">
+                        {(rows as [string, number][]).slice(0, 5).map(([label, value]) => (
+                          <div className="flex justify-between gap-2" key={label}>
+                            <span className="truncate">{label}</span>
+                            <span>{value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+              <Card className="rounded-md lg:col-span-2">
+                <CardHeader>
+                  <CardTitle>今月の改善提案</CardTitle>
+                </CardHeader>
+                <CardContent className="grid gap-2 md:grid-cols-2">
+                  {monthlyImprovementSuggestions.map((suggestion) => (
+                    <div className="rounded-md border p-3 text-sm" key={String(suggestion)}>{suggestion}</div>
+                  ))}
+                </CardContent>
+              </Card>
+            </div>
+          </Panel>
+        ) : null}
 
         <Panel
           id="diagnosis"
@@ -988,6 +1375,14 @@ export default async function Home() {
                     <Badge variant={request.copyrightCheck ? "default" : "secondary"}>権利確認</Badge>
                   </div>
                   {request.rejectionReason ? <p className="text-destructive">{request.rejectionReason}</p> : null}
+                  {request.status === "APPROVED" ? (
+                    <Button asChild size="sm" variant="outline">
+                      <a href={`/?requestId=${request.id}#logs`}>
+                        <ArrowRight className="size-4" aria-hidden="true" />
+                        この申請から利用ログを作成
+                      </a>
+                    </Button>
+                  ) : null}
                   {isAdmin ? (
                     <form action={reviewUsageRequest} className="grid gap-2 rounded-md border p-3">
                       <input type="hidden" name="id" value={request.id} />
@@ -1011,7 +1406,35 @@ export default async function Home() {
           <Card className="rounded-md">
             <CardHeader><CardTitle>利用ログを作成</CardTitle></CardHeader>
             <CardContent>
+              {selectedRequest ? (
+                <div className="mb-4 rounded-md border bg-muted/40 p-3 text-sm">
+                  <p className="font-medium">申請内容を引き継いでいます: {selectedRequest.title}</p>
+                  <div className="mt-2 grid gap-2 text-muted-foreground md:grid-cols-2">
+                    <p>AIツール: {selectedRequest.tool?.name ?? "未選択"}</p>
+                    <p>クライアント: {selectedRequest.project?.client.name ?? "未選択"}</p>
+                    <p>案件: {selectedRequest.project?.name ?? "未選択"}</p>
+                    <p>入力データ: {selectedRequest.dataCategory}</p>
+                  </div>
+                </div>
+              ) : null}
               <form action={createUsageLog} className="grid gap-3 md:grid-cols-3">
+                {selectedRequest ? (
+                  <>
+                    <input type="hidden" name="requestId" value={selectedRequest.id} />
+                    <input type="hidden" name="toolId" value={selectedRequest.toolId ?? ""} />
+                    <input type="hidden" name="projectId" value={selectedRequest.projectId ?? ""} />
+                  </>
+                ) : null}
+                <Field label="利用目的">
+                  <TextArea name="usagePurpose" defaultValue={selectedRequest?.purpose ?? ""} />
+                </Field>
+                <Field label="入力データ種別">
+                  <TextArea name="inputDataCategory" defaultValue={selectedRequest?.dataCategory ?? ""} />
+                </Field>
+                <label className="flex items-center gap-2 pt-6 text-sm font-medium">
+                  <input name="humanReviewed" type="checkbox" />
+                  人間レビュー実施済み
+                </label>
                 <Field label="承認済み申請"><Select name="requestId" required={false}><option value="">紐づけなし</option>{loggableRequests.map((request) => <option key={request.id} value={request.id}>{request.title}</option>)}</Select></Field>
                 <Field label="AIツール"><Select name="toolId" required={false}><option value="">未選択</option>{tools.map((tool) => <option key={tool.id} value={tool.id}>{tool.name}</option>)}</Select></Field>
                 <Field label="案件"><Select name="projectId" required={false}><option value="">未選択</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Select></Field>
@@ -1022,6 +1445,7 @@ export default async function Home() {
                 <Field label="出力先"><TextInput name="outputDestination" defaultValue="社内レビュー資料" /></Field>
                 <label className="flex items-center gap-2 pt-6 text-sm font-medium"><input name="riskIncident" type="checkbox" />リスク事象あり</label>
                 <Field label="内容"><TextArea name="description" /></Field>
+                <Field label="リスクメモ"><TextArea name="riskMemo" required={false} /></Field>
                 <Button className="md:col-span-3" type="submit"><Plus className="size-4" />記録</Button>
               </form>
             </CardContent>
@@ -1040,15 +1464,23 @@ export default async function Home() {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   <p>{log.description}</p>
+                  {log.usagePurpose ? <p className="text-muted-foreground">目的: {log.usagePurpose}</p> : null}
+                  {log.inputDataCategory ? <p className="text-muted-foreground">入力データ: {log.inputDataCategory}</p> : null}
                   <div className="flex flex-wrap gap-2">
                     <Badge variant="secondary">品質 {log.qualityScore}/5</Badge>
+                    <Badge variant={log.humanReviewed ? "default" : "secondary"}>
+                      {log.humanReviewed ? "人間レビュー済み" : "人間レビュー未実施"}
+                    </Badge>
                     <Badge variant={log.riskIncident ? "destructive" : "default"}>{log.riskIncident ? "リスクあり" : "リスクなし"}</Badge>
                     {log.project ? <Badge variant="outline">{log.project.name}</Badge> : null}
                   </div>
+                  {log.riskMemo ? <p className="rounded-md bg-muted p-2 text-xs">{log.riskMemo}</p> : null}
                   <details className="rounded-md border p-3">
                     <summary className="cursor-pointer font-medium">編集</summary>
                     <form action={updateUsageLog} className="mt-3 grid gap-3">
                       <input type="hidden" name="id" value={log.id} />
+                      <Field label="利用目的"><TextArea name="usagePurpose" defaultValue={log.usagePurpose} /></Field>
+                      <Field label="入力データ種別"><TextArea name="inputDataCategory" defaultValue={log.inputDataCategory} /></Field>
                       <Field label="承認済み申請"><Select name="requestId" defaultValue={log.requestId ?? ""} required={false}><option value="">紐づけなし</option>{loggableRequests.map((request) => <option key={request.id} value={request.id}>{request.title}</option>)}</Select></Field>
                       <Field label="AIツール"><Select name="toolId" defaultValue={log.toolId ?? ""} required={false}><option value="">未選択</option>{tools.map((tool) => <option key={tool.id} value={tool.id}>{tool.name}</option>)}</Select></Field>
                       <Field label="案件"><Select name="projectId" defaultValue={log.projectId ?? ""} required={false}><option value="">未選択</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Select></Field>
@@ -1058,7 +1490,9 @@ export default async function Home() {
                       <Field label="出力先"><TextInput name="outputDestination" defaultValue={log.outputDestination} /></Field>
                       <Field label="削減時間"><TextInput name="minutesSaved" type="number" defaultValue={log.minutesSaved} /></Field>
                       <Field label="品質"><TextInput name="qualityScore" type="number" defaultValue={log.qualityScore} /></Field>
+                      <label className="flex items-center gap-2 text-sm font-medium"><input name="humanReviewed" defaultChecked={log.humanReviewed} type="checkbox" />人間レビュー済み</label>
                       <label className="flex items-center gap-2 text-sm font-medium"><input name="riskIncident" defaultChecked={log.riskIncident} type="checkbox" />リスクあり</label>
+                      <Field label="リスクメモ"><TextArea name="riskMemo" defaultValue={log.riskMemo} required={false} /></Field>
                       <Button size="sm" type="submit">保存</Button>
                     </form>
                   </details>
@@ -1067,6 +1501,49 @@ export default async function Home() {
             ))}
           </div>
         </Panel>
+
+        {isAdmin ? (
+          <Panel
+            id="audit"
+            title="簡易監査ログ"
+            description="ログイン、申請、承認、利用ログ、ルール/ツール操作、CSV出力の履歴を確認します。"
+            icon={<History className="size-4" aria-hidden="true" />}
+          >
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle>主要操作の履歴</CardTitle>
+                <CardDescription>最新80件を表示します。</CardDescription>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="border-b text-muted-foreground">
+                    <tr>
+                      <th className="py-2 pr-4 font-medium">日時</th>
+                      <th className="py-2 pr-4 font-medium">ユーザー</th>
+                      <th className="py-2 pr-4 font-medium">アクション</th>
+                      <th className="py-2 pr-4 font-medium">対象</th>
+                      <th className="py-2 pr-4 font-medium">詳細</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {auditLogs.map((auditLog) => (
+                      <tr key={auditLog.id}>
+                        <td className="py-2 pr-4 whitespace-nowrap">{formatDate(auditLog.createdAt)}</td>
+                        <td className="py-2 pr-4 whitespace-nowrap">{auditLog.user?.name ?? "-"}</td>
+                        <td className="py-2 pr-4 whitespace-nowrap">{auditLog.action}</td>
+                        <td className="py-2 pr-4 whitespace-nowrap">{auditLog.resourceType}</td>
+                        <td className="py-2 pr-4">{auditLog.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {auditLogs.length === 0 ? (
+                  <p className="py-4 text-sm text-muted-foreground">監査ログはまだありません。</p>
+                ) : null}
+              </CardContent>
+            </Card>
+          </Panel>
+        ) : null}
       </div>
     </main>
   );
