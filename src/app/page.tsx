@@ -27,6 +27,7 @@ import {
   createClient,
   createPolicyRule,
   createProject,
+  createRoadmapFromAssessment,
   createRoadmapItem,
   createTemplate,
   createTool,
@@ -342,6 +343,86 @@ const diagnosisQuestions = [
   },
 ] as const;
 
+type DiagnosisAnswer = {
+  questionId: string;
+  value: string;
+};
+
+function toDiagnosisAnswers(value: unknown): DiagnosisAnswer[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item) => {
+      if (!item || typeof item !== "object") {
+        return null;
+      }
+      const candidate = item as Record<string, unknown>;
+      const questionId = typeof candidate.questionId === "string" ? candidate.questionId : "";
+      const answerValue = typeof candidate.value === "string" ? candidate.value : "";
+
+      return questionId && answerValue ? { questionId, value: answerValue } : null;
+    })
+    .filter((item): item is DiagnosisAnswer => Boolean(item));
+}
+
+function hasAnswer(answers: DiagnosisAnswer[], questionId: string, values: string[]) {
+  return answers.some((answer) => answer.questionId === questionId && values.includes(answer.value));
+}
+
+function buildDiagnosisRecommendations(value: unknown, adoptionScore: number) {
+  const answers = toDiagnosisAnswers(value);
+  const rules: string[] = [];
+  const trainings: string[] = [];
+  const templates: string[] = [];
+  const roadmapItems: string[] = [];
+
+  if (hasAnswer(answers, "policy", ["none", "draft"])) {
+    rules.push("個人情報を生成AIに入力しない", "クライアント未公開情報を生成AIに入力しない", "AI生成物は人間が確認する");
+    roadmapItems.push("AI利用ルールを明文化する");
+  }
+  if (hasAnswer(answers, "clientDataPolicy", ["none", "verbal"])) {
+    rules.push("未公開キャンペーン情報、予算、KPI、タレント起用情報を入力禁止にする");
+  }
+  if (hasAnswer(answers, "training", ["none", "partial"])) {
+    trainings.push("生成AI利用の基本ルール", "入力してはいけない情報", "広告制作でAIを使うときの注意点");
+    roadmapItems.push("社員向け生成AI安全利用研修を実施する");
+  }
+  if (hasAnswer(answers, "usageLogs", ["none", "partial"])) {
+    roadmapItems.push("AI利用ログ運用を開始する");
+  }
+  if (hasAnswer(answers, "clientApproval", ["none", "partial"])) {
+    roadmapItems.push("案件ごとのAI利用可否確認フローを整備する");
+  }
+  if (hasAnswer(answers, "humanReview", ["none", "partial"])) {
+    rules.push("クライアント提出前にAI生成物の人間レビューを必須化する");
+    roadmapItems.push("AI生成物の人間レビューを必須化する");
+  }
+  if (hasAnswer(answers, "adRiskReview", ["none", "owner"])) {
+    rules.push("薬機法・景表法・媒体審査リスクを提出前チェックに含める");
+    trainings.push("薬機法・景表法・媒体審査リスクの確認");
+    roadmapItems.push("薬機法・景表法・媒体審査リスクの確認フローを整備する");
+  }
+  if (hasAnswer(answers, "aiUsage", ["none", "partial"]) || adoptionScore <= 60) {
+    templates.push("広告文案10本作成", "LP構成案作成", "SNS投稿案作成", "レポートコメント作成");
+    roadmapItems.push("広告文案作成とレポートコメント作成でパイロット運用を開始する");
+  }
+  if (hasAnswer(answers, "templates", ["none", "personal"])) {
+    templates.push("媒体別広告文案テンプレート", "LPファーストビュー改善テンプレート", "SNS投稿案テンプレート");
+  }
+  if (hasAnswer(answers, "effectMeasurement", ["none", "intuition"])) {
+    roadmapItems.push("月次AI活用レポートを確認する");
+  }
+
+  return {
+    rules: Array.from(new Set(rules.length > 0 ? rules : ["クライアント提出前の人間レビュー必須化"])),
+    trainings: Array.from(new Set(trainings.length > 0 ? trainings : ["生成AI安全利用の定期研修"])),
+    templates: Array.from(new Set(templates.length > 0 ? templates : ["広告文案改善テンプレート", "月次レポートコメントテンプレート"])),
+    roadmapItems: Array.from(new Set(roadmapItems.length > 0 ? roadmapItems : ["業務別テンプレート整備と効果測定の強化"])),
+  };
+}
+
 export default async function Home({
   searchParams,
 }: {
@@ -521,6 +602,10 @@ export default async function Home({
     monthlyLogs.length < 5 ? "利用ログ件数が少ないため、承認済み申請からログ作成する運用を定着させましょう。" : null,
     "削減時間が大きい業務のテンプレートを標準化し、研修教材へ反映しましょう。",
   ].filter(Boolean);
+  const latestDiagnosisRecommendations = buildDiagnosisRecommendations(
+    latestAssessment?.answers,
+    maturityScore,
+  );
 
   return (
     <main className="min-h-screen bg-background text-foreground">
@@ -724,6 +809,15 @@ export default async function Home({
                   <p className="text-sm text-muted-foreground">総合判定</p>
                   <p className="mt-1 text-xl font-semibold">{overallJudgement}</p>
                 </div>
+                {isAdmin && latestAssessment ? (
+                  <form action={createRoadmapFromAssessment}>
+                    <input type="hidden" name="assessmentId" value={latestAssessment.id} />
+                    <Button className="w-full" type="submit">
+                      <GanttChartSquare className="size-4" aria-hidden="true" />
+                      この診断結果からロードマップを作成
+                    </Button>
+                  </form>
+                ) : null}
               </CardContent>
             </Card>
             <Card className="rounded-md">
@@ -751,17 +845,33 @@ export default async function Home({
                 <div>
                   <p className="text-sm font-semibold">推奨ロードマップ</p>
                   <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
-                    {(roadmap.length > 0 ? roadmap.slice(0, 3).map((item) => `${item.phase}: ${item.title}`) : ["Phase 1: ルール整備", "Phase 2: 研修展開", "Phase 3: 利用ログの効果測定"]).map((item) => (
+                    {latestDiagnosisRecommendations.roadmapItems.map((item) => (
                       <li key={item}>・{item}</li>
                     ))}
                   </ul>
                 </div>
                 <div>
-                  <p className="text-sm font-semibold">推奨研修/ルール</p>
+                  <p className="text-sm font-semibold">推奨ルール</p>
                   <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
-                    <li>・{trainings[0]?.title ?? "生成AI安全利用基礎研修"}</li>
-                    <li>・{policies[0]?.title ?? "未公開キャンペーン情報の入力禁止"}</li>
-                    <li>・クライアント提出前の人間レビュー必須化</li>
+                    {latestDiagnosisRecommendations.rules.map((item) => (
+                      <li key={item}>・{item}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">推奨研修</p>
+                  <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                    {latestDiagnosisRecommendations.trainings.map((item) => (
+                      <li key={item}>・{item}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold">推奨プロンプトテンプレート</p>
+                  <ul className="mt-2 space-y-2 text-sm text-muted-foreground">
+                    {latestDiagnosisRecommendations.templates.map((item) => (
+                      <li key={item}>・{item}</li>
+                    ))}
                   </ul>
                 </div>
                 <div className="md:col-span-2">
@@ -946,10 +1056,48 @@ export default async function Home({
                       </ul>
                     </div>
                   ) : null}
+                  {(() => {
+                    const recommendations = buildDiagnosisRecommendations(
+                      assessment.answers,
+                      assessment.adoptionScore || assessment.score,
+                    );
+
+                    return (
+                      <details className="rounded-md border p-3">
+                        <summary className="cursor-pointer font-medium">推奨項目を確認</summary>
+                        <div className="mt-3 grid gap-3">
+                          {[
+                            ["推奨社内ルール", recommendations.rules],
+                            ["推奨研修", recommendations.trainings],
+                            ["推奨プロンプトテンプレート", recommendations.templates],
+                            ["推奨ロードマップ項目", recommendations.roadmapItems],
+                          ].map(([title, items]) => (
+                            <div key={String(title)}>
+                              <p className="text-xs font-semibold">{String(title)}</p>
+                              <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                                {(items as string[]).map((item) => (
+                                  <li key={item}>・{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    );
+                  })()}
                   {isAdmin ? (
-                    <p className="text-xs text-muted-foreground">
-                      スコアは回答から自動算出されます。再診断する場合は上の質問フォームを送信してください。
-                    </p>
+                    <div className="space-y-2">
+                      <form action={createRoadmapFromAssessment}>
+                        <input type="hidden" name="assessmentId" value={assessment.id} />
+                        <Button size="sm" type="submit" variant="outline">
+                          <GanttChartSquare className="size-4" aria-hidden="true" />
+                          この診断結果からロードマップを作成
+                        </Button>
+                      </form>
+                      <p className="text-xs text-muted-foreground">
+                        スコアは回答から自動算出されます。再診断する場合は上の質問フォームを送信してください。
+                      </p>
+                    </div>
                   ) : null}
                 </CardContent>
               </Card>

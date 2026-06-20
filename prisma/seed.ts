@@ -43,7 +43,7 @@ async function main() {
     data: {
       email: "admin@example.com",
       password: "password",
-      name: "佐藤 美咲",
+      name: "管理者ユーザー",
       department: "AI推進室",
       role: Role.ADMIN,
       organizationId: org.id,
@@ -54,7 +54,7 @@ async function main() {
     data: {
       email: "member@example.com",
       password: "password",
-      name: "田中 蓮",
+      name: "メンバーユーザー",
       department: "クリエイティブ局",
       role: Role.MEMBER,
       organizationId: org.id,

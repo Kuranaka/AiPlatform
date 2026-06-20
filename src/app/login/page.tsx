@@ -64,9 +64,9 @@ export default async function LoginPage({
             </Button>
           </form>
           <div className="mt-5 rounded-md border bg-muted/50 p-3 text-sm text-muted-foreground">
-            admin@example.com / password
+            admin@example.com / password（管理者ユーザー）
             <br />
-            member@example.com / password
+            member@example.com / password（メンバーユーザー）
           </div>
         </CardContent>
       </Card>

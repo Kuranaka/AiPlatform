@@ -240,6 +240,105 @@ function riskBand(score: number) {
   return "高リスク";
 }
 
+type DiagnosisAnswer = {
+  questionId: string;
+  value: string;
+};
+
+function toDiagnosisAnswers(value: unknown): DiagnosisAnswer[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item) => {
+      if (!item || typeof item !== "object") {
+        return null;
+      }
+      const candidate = item as Record<string, unknown>;
+      const questionId = typeof candidate.questionId === "string" ? candidate.questionId : "";
+      const answerValue = typeof candidate.value === "string" ? candidate.value : "";
+
+      return questionId && answerValue ? { questionId, value: answerValue } : null;
+    })
+    .filter((item): item is DiagnosisAnswer => Boolean(item));
+}
+
+function hasAnswer(answers: DiagnosisAnswer[], questionId: string, values: string[]) {
+  return answers.some((answer) => answer.questionId === questionId && values.includes(answer.value));
+}
+
+function buildRoadmapCandidates(answers: DiagnosisAnswer[], adoptionScore: number) {
+  const candidates: Array<{ title: string; phase: string; owner: string; impact: string }> = [];
+
+  if (hasAnswer(answers, "policy", ["none", "draft"])) {
+    candidates.push({
+      title: "AI利用ルールを明文化する",
+      phase: "Phase 1",
+      owner: "AI推進室",
+      impact: "未公開キャンペーン情報、個人情報、クライアント情報の入力禁止を全社で統一する",
+    });
+  }
+  if (hasAnswer(answers, "training", ["none", "partial"])) {
+    candidates.push({
+      title: "社員向け生成AI安全利用研修を実施する",
+      phase: "Phase 1",
+      owner: "AI推進室",
+      impact: "薬機法、景表法、著作権、肖像権、媒体審査の基本理解を揃える",
+    });
+  }
+  if (hasAnswer(answers, "usageLogs", ["none", "partial"])) {
+    candidates.push({
+      title: "AI利用ログ運用を開始する",
+      phase: "Phase 2",
+      owner: "各部門長",
+      impact: "削減時間、品質、人間レビュー有無を月次レポートへ反映できる状態にする",
+    });
+  }
+  if (hasAnswer(answers, "clientApproval", ["none", "partial"])) {
+    candidates.push({
+      title: "案件ごとのAI利用可否確認フローを整備する",
+      phase: "Phase 1",
+      owner: "営業/アカウント部門",
+      impact: "クライアントごとのAI利用条件を申請前に確認できるようにする",
+    });
+  }
+  if (hasAnswer(answers, "humanReview", ["none", "partial"])) {
+    candidates.push({
+      title: "AI生成物の人間レビューを必須化する",
+      phase: "Phase 1",
+      owner: "クリエイティブ局",
+      impact: "クライアント提出前の品質、権利、広告表現リスクを低減する",
+    });
+  }
+  if (hasAnswer(answers, "adRiskReview", ["none", "owner"])) {
+    candidates.push({
+      title: "薬機法・景表法・媒体審査リスクの確認フローを整備する",
+      phase: "Phase 1",
+      owner: "法務/審査担当",
+      impact: "広告表現のNGリスクを担当者判断から標準運用へ移行する",
+    });
+  }
+  if (hasAnswer(answers, "aiUsage", ["none", "partial"]) || adoptionScore <= 60) {
+    candidates.push({
+      title: "広告文案作成とレポートコメント作成でパイロット運用を開始する",
+      phase: "Phase 2",
+      owner: "クリエイティブ局",
+      impact: "低リスク業務からAI活用の成功事例を作る",
+    });
+  }
+  if (hasAnswer(answers, "effectMeasurement", ["none", "intuition"])) {
+    candidates.push({
+      title: "月次AI活用レポートを確認する",
+      phase: "Phase 3",
+      owner: "経営企画",
+      impact: "利用件数、削減時間、品質スコアを月次で振り返る",
+    });
+  }
+
+  return candidates;
+}
+
 export async function createAssessment(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
@@ -301,6 +400,58 @@ export async function createAssessment(formData: FormData) {
       createdById: user.id,
     },
   });
+  refresh();
+}
+
+export async function createRoadmapFromAssessment(formData: FormData) {
+  const user = await requireUser();
+  assertAdmin(user.role);
+
+  const assessment = await prisma.assessment.findUnique({
+    where: {
+      id: text(formData, "assessmentId"),
+      organizationId: user.organizationId,
+    },
+  });
+
+  if (!assessment) {
+    throw new Error("診断結果が見つかりません。");
+  }
+
+  const answers = toDiagnosisAnswers(assessment.answers);
+  const candidates = buildRoadmapCandidates(
+    answers,
+    assessment.adoptionScore || assessment.score,
+  );
+  const existingItems = await prisma.roadmapItem.findMany({
+    where: { organizationId: user.organizationId },
+    select: { title: true },
+  });
+  const existingTitles = new Set(existingItems.map((item) => item.title));
+  const newItems = candidates.filter((candidate) => !existingTitles.has(candidate.title));
+
+  if (newItems.length > 0) {
+    await prisma.roadmapItem.createMany({
+      data: newItems.map((item) => ({
+        organizationId: user.organizationId,
+        title: item.title,
+        phase: item.phase,
+        owner: item.owner,
+        status: RoadmapStatus.PLANNED,
+        impact: item.impact,
+      })),
+    });
+  }
+
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "ROADMAP_GENERATED_FROM_ASSESSMENT",
+    resourceType: "assessment",
+    resourceId: assessment.id,
+    detail: `${assessment.category} からロードマップを ${newItems.length} 件作成しました。`,
+  });
+
   refresh();
 }
 
