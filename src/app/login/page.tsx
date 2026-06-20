@@ -38,17 +38,22 @@ export default async function LoginPage({
               <input
                 name="email"
                 defaultValue="admin@example.com"
-                className="h-10 rounded-md border bg-background px-3 text-sm"
+                autoComplete="email"
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-ring"
                 type="email"
                 required
               />
+              <span className="text-xs font-normal text-muted-foreground">
+                デモでは管理者またはメンバーのメールアドレスを使えます。
+              </span>
             </label>
             <label className="grid gap-1.5 text-sm font-medium">
               パスワード
               <input
                 name="password"
                 defaultValue="password"
-                className="h-10 rounded-md border bg-background px-3 text-sm"
+                autoComplete="current-password"
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-ring"
                 type="password"
                 required
               />

@@ -68,17 +68,35 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 
 const inputClass =
-  "h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring";
+  "h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 const textAreaClass =
-  "min-h-20 w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring";
+  "min-h-24 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm leading-6 shadow-sm outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 const selectClass =
-  "h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring";
+  "h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({
+  label,
+  children,
+  hint,
+  optional = false,
+}: {
+  label: string;
+  children: ReactNode;
+  hint?: string;
+  optional?: boolean;
+}) {
   return (
-    <label className="grid gap-1.5 text-sm font-medium">
-      <span>{label}</span>
+    <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="truncate">{label}</span>
+        {optional ? (
+          <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+            任意
+          </span>
+        ) : null}
+      </span>
       {children}
+      {hint ? <span className="text-xs font-normal leading-5 text-muted-foreground">{hint}</span> : null}
     </label>
   );
 }
@@ -88,17 +106,26 @@ function TextInput({
   defaultValue,
   required = true,
   type = "text",
+  min,
+  max,
+  placeholder,
 }: {
   name: string;
   defaultValue?: string | number | null;
   required?: boolean;
   type?: string;
+  min?: number;
+  max?: number;
+  placeholder?: string;
 }) {
   return (
     <input
       className={inputClass}
       defaultValue={defaultValue ?? ""}
+      max={max}
+      min={min}
       name={name}
+      placeholder={placeholder}
       required={required}
       type={type}
     />
@@ -109,16 +136,19 @@ function TextArea({
   name,
   defaultValue,
   required = true,
+  placeholder,
 }: {
   name: string;
   defaultValue?: string | null;
   required?: boolean;
+  placeholder?: string;
 }) {
   return (
     <textarea
       className={textAreaClass}
       defaultValue={defaultValue ?? ""}
       name={name}
+      placeholder={placeholder}
       required={required}
     />
   );
@@ -147,16 +177,18 @@ function Panel({
   title,
   description,
   icon,
+  meta,
   children,
 }: {
   id: string;
   title: string;
   description: string;
   icon: ReactNode;
+  meta?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="scroll-mt-4 space-y-4 border-t py-8">
+    <section id={id} className="scroll-mt-24 space-y-4 border-t py-8">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-sm font-semibold text-primary">
@@ -165,6 +197,7 @@ function Panel({
           </div>
           <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>
         </div>
+        {meta ? <div className="shrink-0">{meta}</div> : null}
       </div>
       {children}
     </section>
@@ -188,6 +221,12 @@ function StatusBadge({ value }: { value: string }) {
       : value === "REJECTED" || value === "HIGH"
         ? "destructive"
         : "secondary";
+  const className =
+    value === "MEDIUM"
+      ? "border-yellow-300 bg-yellow-100 text-yellow-900 hover:bg-yellow-100"
+      : value === "LOW"
+        ? "border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-50"
+        : "";
   const labelMap: Record<string, string> = {
     ADMIN: "admin",
     MEMBER: "member",
@@ -204,7 +243,7 @@ function StatusBadge({ value }: { value: string }) {
     COMPLETED: "完了",
   };
 
-  return <Badge variant={variant}>{labelMap[value] ?? value}</Badge>;
+  return <Badge className={className} variant={variant}>{labelMap[value] ?? value}</Badge>;
 }
 
 function CreativeRiskBadge({ value }: { value: string }) {
@@ -268,6 +307,47 @@ function CsvLink({ href, label }: { href: string; label: string }) {
   );
 }
 
+function ProgressBar({ value }: { value: number }) {
+  return (
+    <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+      <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+    </div>
+  );
+}
+
+function EmptyState({
+  title,
+  description,
+  actionHref,
+  actionLabel,
+  className = "",
+}: {
+  title: string;
+  description: string;
+  actionHref?: string;
+  actionLabel?: string;
+  className?: string;
+}) {
+  return (
+    <Card className={`rounded-md border-dashed bg-muted/20 ${className}`}>
+      <CardContent className="flex flex-col gap-3 p-5 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <p className="font-medium">{title}</p>
+          <p className="max-w-2xl text-muted-foreground">{description}</p>
+        </div>
+        {actionHref && actionLabel ? (
+          <Button asChild size="sm" variant="outline">
+            <a href={actionHref}>
+              {actionLabel}
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </a>
+          </Button>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 function percent(done: number, total: number) {
   return total > 0 ? Math.round((done / total) * 100) : 0;
 }
@@ -316,12 +396,7 @@ function ReportBar({ label, value, max }: { label: string; value: number; max: n
         <span className="truncate">{label}</span>
         <span className="shrink-0">{value}</span>
       </div>
-      <div className="h-2 rounded-full bg-muted">
-        <div
-          className="h-2 rounded-full bg-primary"
-          style={{ width: `${Math.max(6, Math.min(100, (value / Math.max(max, 1)) * 100))}%` }}
-        />
-      </div>
+      <ProgressBar value={Math.max(6, Math.min(100, (value / Math.max(max, 1)) * 100))} />
     </div>
   );
 }
@@ -678,22 +753,22 @@ export default async function Home({
               <h1 className="text-xl font-semibold">AI Enablement Cloud</h1>
             </div>
           </div>
-          <nav className="flex flex-wrap items-center gap-2 text-sm">
+          <nav className="flex flex-wrap items-center gap-2 text-sm" aria-label="主要セクション">
             {[
-              ["#dashboard", "効果測定"],
-              ["#setup", "セットアップ"],
-              ["#diagnosis-report", "診断レポート"],
-              ["#monthly-report", "月次レポート"],
-              ["#creative-reviews", "広告表現チェック"],
-              ["#requests", "申請承認"],
-              ["#logs", "利用ログ"],
-              ["#audit", "監査ログ"],
-              ["#rules", "ルール"],
-              ["#templates", "テンプレ"],
-              ["#training", "研修"],
-            ].map(([href, label]) => (
-              <a className="rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground" href={href} key={href}>
-                {label}
+              { href: "#dashboard", label: "効果測定" },
+              { href: "#setup", label: "セットアップ", adminOnly: true },
+              { href: "#diagnosis-report", label: "診断レポート" },
+              { href: "#monthly-report", label: "月次レポート", adminOnly: true },
+              { href: "#creative-reviews", label: "広告表現チェック" },
+              { href: "#requests", label: "申請承認" },
+              { href: "#logs", label: "利用ログ" },
+              { href: "#audit", label: "監査ログ", adminOnly: true },
+              { href: "#rules", label: "ルール" },
+              { href: "#templates", label: "テンプレ" },
+              { href: "#training", label: "研修" },
+            ].filter((item) => !item.adminOnly || isAdmin).map((item) => (
+              <a className="rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={item.href} key={item.href}>
+                {item.label}
               </a>
             ))}
           </nav>
@@ -748,8 +823,8 @@ export default async function Home({
                       <span className="text-muted-foreground">進捗</span>
                       <span className="font-semibold">{setupProgress}%</span>
                     </div>
-                    <div className="mt-2 h-2 rounded-full bg-muted">
-                      <div className="h-2 rounded-full bg-primary" style={{ width: `${setupProgress}%` }} />
+                    <div className="mt-2">
+                      <ProgressBar value={setupProgress} />
                     </div>
                   </div>
                 </div>
@@ -807,12 +882,7 @@ export default async function Home({
                         <span>{workType}</span>
                         <span>{minutes}分</span>
                       </div>
-                      <div className="h-2 rounded-full bg-muted">
-                        <div
-                          className="h-2 rounded-full bg-primary"
-                          style={{ width: `${Math.max(8, Math.min(100, (minutes / Math.max(totalMinutesSaved, 1)) * 100))}%` }}
-                        />
-                      </div>
+                      <ProgressBar value={Math.max(8, Math.min(100, (minutes / Math.max(totalMinutesSaved, 1)) * 100))} />
                     </div>
                   ))
                 )}
@@ -959,14 +1029,14 @@ export default async function Home({
               </CardHeader>
               <CardContent>
                 <form className="grid gap-3 md:grid-cols-4" method="get" action="/">
-                  <Field label="開始日">
+                  <Field label="開始日" optional>
                     <TextInput name="from" type="date" defaultValue={dateInput(reportStart)} required={false} />
                   </Field>
-                  <Field label="終了日">
+                  <Field label="終了日" optional>
                     <TextInput name="to" type="date" defaultValue={dateInput(reportEnd)} required={false} />
                   </Field>
-                  <Field label="時給単価(円)">
-                    <TextInput name="hourlyRate" type="number" defaultValue={hourlyRate} />
+                  <Field label="時給単価(円)" hint="削減時間から概算コストを算出するための社内目安です。">
+                    <TextInput name="hourlyRate" type="number" defaultValue={hourlyRate} min={0} />
                   </Field>
                   <div className="flex items-end">
                     <Button type="submit" className="w-full">集計する</Button>
@@ -1003,7 +1073,14 @@ export default async function Home({
                 <CardContent className="space-y-3">
                   {monthlyWorkTypeTotals.length > 0 ? monthlyWorkTypeTotals.map(([label, value]) => (
                     <ReportBar key={label} label={label} value={value} max={monthlyMaxMinutes} />
-                  )) : <p className="text-sm text-muted-foreground">指定期間の利用ログはありません。</p>}
+                  )) : (
+                    <div className="rounded-md border border-dashed bg-muted/20 p-4 text-sm">
+                      <p className="font-medium">指定期間の利用ログはありません</p>
+                      <p className="mt-1 text-muted-foreground">
+                        期間を変更するか、承認済み申請から利用ログを作成すると月次集計に反映されます。
+                      </p>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
               <Card className="rounded-md">
@@ -1015,12 +1092,16 @@ export default async function Home({
                     <div key={String(title)}>
                       <p className="text-sm font-semibold">{String(title)}</p>
                       <div className="mt-2 space-y-2 text-sm text-muted-foreground">
-                        {(rows as [string, number][]).slice(0, 5).map(([label, value]) => (
-                          <div className="flex justify-between gap-2" key={label}>
-                            <span className="truncate">{label}</span>
-                            <span>{value}</span>
-                          </div>
-                        ))}
+                        {(rows as [string, number][]).length > 0 ? (
+                          (rows as [string, number][]).slice(0, 5).map(([label, value]) => (
+                            <div className="flex justify-between gap-2" key={label}>
+                              <span className="truncate">{label}</span>
+                              <span>{value}</span>
+                            </div>
+                          ))
+                        ) : (
+                          <p>該当なし</p>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1161,6 +1242,15 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {assessments.length === 0 ? (
+              <EmptyState
+                actionHref={isAdmin ? "#diagnosis" : undefined}
+                actionLabel={isAdmin ? "診断を実施" : undefined}
+                className="md:col-span-3"
+                title="診断履歴はまだありません"
+                description="AI活用診断を実施すると、成熟度・運用リスク・優先対応項目がここに保存されます。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1224,6 +1314,13 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {workflows.length === 0 ? (
+              <EmptyState
+                className="lg:col-span-3"
+                title="業務棚卸しはまだ登録されていません"
+                description="広告文案、LP、SNS投稿、レポートコメントなど、AIで効率化したい反復業務から登録します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1282,6 +1379,15 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {roadmap.length === 0 ? (
+              <EmptyState
+                actionHref={latestAssessment ? "#diagnosis-report" : "#diagnosis"}
+                actionLabel={latestAssessment ? "診断レポートへ" : "診断を実施"}
+                className="md:col-span-3"
+                title="ロードマップはまだありません"
+                description="診断結果から自動作成するか、ルール整備・研修・テンプレート展開などのタスクを手動で追加します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1346,6 +1452,13 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {tools.length === 0 ? (
+              <EmptyState
+                className="md:col-span-3"
+                title="AIツールはまだ登録されていません"
+                description="ChatGPT、Claude、Gemini、画像生成AIなど、利用可否と条件を明確にしたいツールを登録します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1400,6 +1513,13 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {policies.length === 0 ? (
+              <EmptyState
+                className="md:col-span-3"
+                title="社内AI利用ルールはまだありません"
+                description="未公開キャンペーン情報、薬機法・景表法、著作権・肖像権、クライアント確認のルールから整備します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1501,6 +1621,13 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {projects.length === 0 && clients.length === 0 ? (
+              <EmptyState
+                className="lg:col-span-2"
+                title="クライアントと案件はまだ登録されていません"
+                description="AI利用申請やログの文脈が分かるよう、まずクライアント条件と案件メモを登録します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1559,6 +1686,13 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {templates.length === 0 ? (
+              <EmptyState
+                className="lg:col-span-2"
+                title="プロンプトテンプレートはまだありません"
+                description="広告文案、LP、SNS投稿、バナー、動画台本など、再利用したい業務別テンプレートを登録します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1634,6 +1768,13 @@ export default async function Home({
                 </Card>
               );
             })}
+            {trainings.length === 0 ? (
+              <EmptyState
+                className="md:col-span-2"
+                title="研修はまだ公開されていません"
+                description="生成AI安全利用、広告表現リスク、クライアント情報の扱いなどの研修を公開すると完了状況を追跡できます。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1660,7 +1801,7 @@ export default async function Home({
             </CardHeader>
             <CardContent>
               <form action={createCreativeReview} className="grid gap-3 md:grid-cols-3">
-                <Field label="タイトル"><TextInput name="title" /></Field>
+                <Field label="タイトル" hint="例: 春キャンペーンLP ファーストビュー案"><TextInput name="title" /></Field>
                 <Field label="種別">
                   <Select name="contentType" defaultValue="ad_copy">
                     <option value="ad_copy">広告文</option>
@@ -1671,7 +1812,7 @@ export default async function Home({
                     <option value="other">その他</option>
                   </Select>
                 </Field>
-                <Field label="クライアント">
+                <Field label="クライアント" optional>
                   <Select name="clientId" required={false}>
                     <option value="">未選択</option>
                     {clients.map((client) => (
@@ -1679,7 +1820,7 @@ export default async function Home({
                     ))}
                   </Select>
                 </Field>
-                <Field label="案件">
+                <Field label="案件" optional>
                   <Select name="projectId" required={false}>
                     <option value="">未選択</option>
                     {projects.map((project) => (
@@ -1687,8 +1828,8 @@ export default async function Home({
                     ))}
                   </Select>
                 </Field>
-                <Field label="チェック対象テキスト">
-                  <TextArea name="originalText" />
+                <Field label="チェック対象テキスト" hint="法的判断ではなく、確認候補を洗い出すための原稿を入力します。">
+                  <TextArea name="originalText" placeholder="例: No.1表現、効果効能の強い断定、比較表現などを含む広告文案" />
                 </Field>
                 <div className="flex items-end">
                   <Button className="w-full" type="submit">
@@ -1817,11 +1958,13 @@ export default async function Home({
               );
             })}
             {creativeReviews.length === 0 ? (
-              <Card className="rounded-md lg:col-span-2">
-                <CardContent className="p-4 text-sm text-muted-foreground">
-                  広告表現チェックはまだありません。広告文やLPテキストを入力してチェックしてください。
-                </CardContent>
-              </Card>
+              <EmptyState
+                actionHref="#creative-reviews"
+                actionLabel="チェックを作成"
+                className="lg:col-span-2"
+                title="広告表現チェックはまだありません"
+                description="広告文やLPテキストを入力すると、薬機法・景表法・媒体審査観点の確認候補をルールベースで保存できます。"
+              />
             ) : null}
           </div>
         </Panel>
@@ -1836,12 +1979,13 @@ export default async function Home({
             <CardHeader><CardTitle>利用申請を作成</CardTitle></CardHeader>
             <CardContent>
               <form action={createUsageRequest} className="grid gap-3 md:grid-cols-3">
-                <Field label="タイトル"><TextInput name="title" /></Field>
-                <Field label="AIツール"><Select name="toolId" required={false}><option value="">未選択</option>{tools.map((tool) => <option key={tool.id} value={tool.id}>{tool.name}</option>)}</Select></Field>
-                <Field label="案件"><Select name="projectId" required={false}><option value="">未選択</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Select></Field>
-                <Field label="目的"><TextArea name="purpose" /></Field>
-                <Field label="入力データ種別"><TextArea name="dataCategory" /></Field>
-                <div className="space-y-2 pt-6 text-sm font-medium">
+                <Field label="タイトル" hint="例: SNS投稿案作成での生成AI利用"><TextInput name="title" /></Field>
+                <Field label="AIツール" optional><Select name="toolId" required={false}><option value="">未選択</option>{tools.map((tool) => <option key={tool.id} value={tool.id}>{tool.name}</option>)}</Select></Field>
+                <Field label="案件" optional><Select name="projectId" required={false}><option value="">未選択</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Select></Field>
+                <Field label="目的" hint="制作、分析、社内レビューなど、AIを使う業務目的を具体的に記載します。"><TextArea name="purpose" /></Field>
+                <Field label="入力データ種別" hint="未公開キャンペーン情報、個人情報、クライアント資料を含まないか確認します。"><TextArea name="dataCategory" /></Field>
+                <div className="space-y-2 rounded-md border bg-muted/20 p-3 text-sm font-medium md:pt-3">
+                  <p className="text-xs font-normal text-muted-foreground">承認判断に必要な確認項目です。</p>
                   <label className="flex items-center gap-2"><input name="clientCheck" type="checkbox" />クライアント確認済み</label>
                   <label className="flex items-center gap-2"><input name="legalCheck" type="checkbox" />法務/媒体審査観点を確認済み</label>
                   <label className="flex items-center gap-2"><input name="copyrightCheck" type="checkbox" />著作権・肖像権観点を確認済み</label>
@@ -1891,6 +2035,15 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {requests.length === 0 ? (
+              <EmptyState
+                actionHref="#requests"
+                actionLabel="申請を作成"
+                className="lg:col-span-2"
+                title={isAdmin ? "AI利用申請はまだありません" : "あなたのAI利用申請はまだありません"}
+                description="AIツール、案件、入力データ種別、クライアント確認・法務/媒体審査・権利確認の状態を登録します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
@@ -1922,27 +2075,31 @@ export default async function Home({
                     <input type="hidden" name="projectId" value={selectedRequest.projectId ?? ""} />
                   </>
                 ) : null}
-                <Field label="利用目的">
+                <Field label="利用目的" hint="承認済み申請から来た場合は目的を引き継ぎます。">
                   <TextArea name="usagePurpose" defaultValue={selectedRequest?.purpose ?? ""} />
                 </Field>
-                <Field label="入力データ種別">
+                <Field label="入力データ種別" hint="クライアント情報・未公開情報を含む場合は、入力前の確認内容も残します。">
                   <TextArea name="inputDataCategory" defaultValue={selectedRequest?.dataCategory ?? ""} />
                 </Field>
                 <label className="flex items-center gap-2 pt-6 text-sm font-medium">
                   <input name="humanReviewed" type="checkbox" />
                   人間レビュー実施済み
                 </label>
-                <Field label="承認済み申請"><Select name="requestId" required={false}><option value="">紐づけなし</option>{loggableRequests.map((request) => <option key={request.id} value={request.id}>{request.title}</option>)}</Select></Field>
-                <Field label="AIツール"><Select name="toolId" required={false}><option value="">未選択</option>{tools.map((tool) => <option key={tool.id} value={tool.id}>{tool.name}</option>)}</Select></Field>
-                <Field label="案件"><Select name="projectId" required={false}><option value="">未選択</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Select></Field>
-                <Field label="テンプレート"><Select name="templateId" required={false}><option value="">未選択</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.title}</option>)}</Select></Field>
+                {!selectedRequest ? (
+                  <>
+                    <Field label="承認済み申請" optional><Select name="requestId" required={false}><option value="">紐づけなし</option>{loggableRequests.map((request) => <option key={request.id} value={request.id}>{request.title}</option>)}</Select></Field>
+                    <Field label="AIツール" optional><Select name="toolId" required={false}><option value="">未選択</option>{tools.map((tool) => <option key={tool.id} value={tool.id}>{tool.name}</option>)}</Select></Field>
+                    <Field label="案件" optional><Select name="projectId" required={false}><option value="">未選択</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Select></Field>
+                  </>
+                ) : null}
+                <Field label="テンプレート" optional><Select name="templateId" required={false}><option value="">未選択</option>{templates.map((template) => <option key={template.id} value={template.id}>{template.title}</option>)}</Select></Field>
                 <Field label="業務種別"><TextInput name="workType" defaultValue="広告文案" /></Field>
-                <Field label="削減時間(分)"><TextInput name="minutesSaved" type="number" defaultValue={30} /></Field>
-                <Field label="品質スコア(1-5)"><TextInput name="qualityScore" type="number" defaultValue={4} /></Field>
+                <Field label="削減時間(分)" hint="制作・確認・修正で短縮できた概算時間です。"><TextInput name="minutesSaved" type="number" defaultValue={30} min={0} /></Field>
+                <Field label="品質スコア(1-5)" hint="1が低く、5が高い自己評価です。"><TextInput name="qualityScore" type="number" defaultValue={4} min={1} max={5} /></Field>
                 <Field label="出力先"><TextInput name="outputDestination" defaultValue="社内レビュー資料" /></Field>
                 <label className="flex items-center gap-2 pt-6 text-sm font-medium"><input name="riskIncident" type="checkbox" />リスク事象あり</label>
                 <Field label="内容"><TextArea name="description" /></Field>
-                <Field label="リスクメモ"><TextArea name="riskMemo" required={false} /></Field>
+                <Field label="リスクメモ" optional><TextArea name="riskMemo" required={false} /></Field>
                 <Button className="md:col-span-3" type="submit"><Plus className="size-4" />記録</Button>
               </form>
             </CardContent>
@@ -1996,6 +2153,15 @@ export default async function Home({
                 </CardContent>
               </Card>
             ))}
+            {logs.length === 0 ? (
+              <EmptyState
+                actionHref={loggableRequests.length > 0 ? "#logs" : "#requests"}
+                actionLabel={loggableRequests.length > 0 ? "ログを作成" : "先に申請する"}
+                className="lg:col-span-2"
+                title={isAdmin ? "AI利用ログはまだありません" : "あなたのAI利用ログはまだありません"}
+                description="承認済み申請に紐づけて、削減時間、品質、人間レビュー、リスクメモを記録します。"
+              />
+            ) : null}
           </div>
         </Panel>
 
