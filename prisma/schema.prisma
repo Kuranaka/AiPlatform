@@ -54,26 +54,29 @@ model Organization {
   usageRequests       UsageRequest[]
   usageLogs           UsageLog[]
   auditLogs           AuditLog[]
+  creativeReviews     CreativeReview[]
 }
 
 model User {
-  id                  String               @id @default(cuid())
-  email               String               @unique
-  password            String
-  name                String
-  department          String
-  role                Role                 @default(MEMBER)
-  organizationId      String
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdAssessments  Assessment[]
-  workflowInventories WorkflowInventory[]
-  trainingCompletions TrainingCompletion[]
-  usageRequests       UsageRequest[]        @relation("ApplicantRequests")
-  reviewedRequests    UsageRequest[]        @relation("ReviewedRequests")
-  usageLogs           UsageLog[]
-  auditLogs           AuditLog[]
+  id                      String               @id @default(cuid())
+  email                   String               @unique
+  password                String
+  name                    String
+  department              String
+  role                    Role                 @default(MEMBER)
+  organizationId          String
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+  organization            Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAssessments      Assessment[]
+  workflowInventories     WorkflowInventory[]
+  trainingCompletions     TrainingCompletion[]
+  usageRequests           UsageRequest[]       @relation("ApplicantRequests")
+  reviewedRequests        UsageRequest[]       @relation("ReviewedRequests")
+  usageLogs               UsageLog[]
+  auditLogs               AuditLog[]
+  creativeReviews         CreativeReview[]     @relation("CreativeReviewAuthor")
+  reviewedCreativeReviews CreativeReview[]     @relation("CreativeReviewReviewer")
 }
 
 model Assessment {
@@ -159,19 +162,20 @@ model PolicyRule {
 }
 
 model Client {
-  id             String       @id @default(cuid())
-  organizationId String
-  name           String
-  industry       String
-  notes          String
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  projects       Project[]
+  id              String           @id @default(cuid())
+  organizationId  String
+  name            String
+  industry        String
+  notes           String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projects        Project[]
+  creativeReviews CreativeReview[]
 }
 
 model Project {
-  id               String         @id @default(cuid())
+  id               String           @id @default(cuid())
   organizationId   String
   clientId         String
   name             String
@@ -180,12 +184,13 @@ model Project {
   notes            String
   startsOn         DateTime?
   endsOn           DateTime?
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client           Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client           Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
   usageRequests    UsageRequest[]
   usageLogs        UsageLog[]
+  creativeReviews  CreativeReview[]
 }
 
 model PromptTemplate {
@@ -293,4 +298,41 @@ model AuditLog {
   createdAt      DateTime     @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model CreativeReview {
+  id               String                  @id @default(cuid())
+  organizationId   String
+  userId           String
+  clientId         String?
+  projectId        String?
+  title            String
+  contentType      String
+  originalText     String
+  overallRiskLevel String                  @default("low")
+  status           String                  @default("draft")
+  humanReviewed    Boolean                 @default(false)
+  reviewerId       String?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  organization     Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user             User                    @relation("CreativeReviewAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer         User?                   @relation("CreativeReviewReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  client           Client?                 @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  project          Project?                @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  findings         CreativeReviewFinding[]
+}
+
+model CreativeReviewFinding {
+  id                  String         @id @default(cuid())
+  organizationId      String
+  creativeReviewId    String
+  matchedText         String
+  category            String
+  severity            String
+  reason              String
+  suggestedRevision   String
+  requiresHumanReview Boolean        @default(false)
+  createdAt           DateTime       @default(now())
+  creativeReview      CreativeReview @relation(fields: [creativeReviewId], references: [id], onDelete: Cascade)
 }

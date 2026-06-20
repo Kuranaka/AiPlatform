@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   BarChart3,
   Bot,
@@ -16,6 +17,7 @@ import {
   ListChecks,
   LogOut,
   Plus,
+  SearchCheck,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -25,6 +27,7 @@ import {
 import {
   createAssessment,
   createClient,
+  createCreativeReview,
   createPolicyRule,
   createProject,
   createRoadmapFromAssessment,
@@ -38,6 +41,7 @@ import {
   deleteEntity,
   logout,
   reviewUsageRequest,
+  updateCreativeReviewStatus,
   updateClient,
   updatePolicyRule,
   updateProject,
@@ -201,6 +205,48 @@ function StatusBadge({ value }: { value: string }) {
   };
 
   return <Badge variant={variant}>{labelMap[value] ?? value}</Badge>;
+}
+
+function CreativeRiskBadge({ value }: { value: string }) {
+  const labelMap: Record<string, string> = {
+    high: "高リスク",
+    medium: "中リスク",
+    low: "低リスク",
+  };
+  const className =
+    value === "high"
+      ? "border-transparent bg-red-600 text-white"
+      : value === "medium"
+        ? "border-yellow-300 bg-yellow-100 text-yellow-900"
+        : "border-blue-200 bg-blue-50 text-blue-800";
+
+  return (
+    <Badge className={className} variant="outline">
+      {labelMap[value] ?? value}
+    </Badge>
+  );
+}
+
+function creativeContentTypeLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    ad_copy: "広告文",
+    lp: "LPテキスト",
+    sns: "SNS投稿",
+    video_script: "動画台本",
+    banner_text: "バナー文言",
+    other: "その他",
+  };
+  return labelMap[value] ?? value;
+}
+
+function creativeStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    draft: "下書き",
+    reviewed: "確認済み",
+    approved: "承認",
+    rejected: "差し戻し",
+  };
+  return labelMap[value] ?? value;
 }
 
 function dateInput(value?: Date | null) {
@@ -451,6 +497,7 @@ export default async function Home({
     trainings,
     requests,
     logs,
+    creativeReviews,
     auditLogs,
   ] = await Promise.all([
     prisma.user.findMany({ where: orgWhere, orderBy: { createdAt: "asc" } }),
@@ -475,6 +522,17 @@ export default async function Home({
     prisma.usageLog.findMany({
       where: isAdmin ? orgWhere : { ...orgWhere, userId: user.id },
       include: { user: true, tool: true, project: { include: { client: true } }, template: true, request: true },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.creativeReview.findMany({
+      where: isAdmin ? orgWhere : { ...orgWhere, userId: user.id },
+      include: {
+        user: true,
+        reviewer: true,
+        client: true,
+        project: true,
+        findings: { orderBy: { createdAt: "asc" } },
+      },
       orderBy: { createdAt: "desc" },
     }),
     isAdmin
@@ -626,6 +684,7 @@ export default async function Home({
               ["#setup", "セットアップ"],
               ["#diagnosis-report", "診断レポート"],
               ["#monthly-report", "月次レポート"],
+              ["#creative-reviews", "広告表現チェック"],
               ["#requests", "申請承認"],
               ["#logs", "利用ログ"],
               ["#audit", "監査ログ"],
@@ -1575,6 +1634,195 @@ export default async function Home({
                 </Card>
               );
             })}
+          </div>
+        </Panel>
+
+        <Panel
+          id="creative-reviews"
+          title="広告表現チェック"
+          description="広告文、LP、SNS投稿、動画台本、バナー文言のリスク表現をルールベースで確認します。"
+          icon={<SearchCheck className="size-4" aria-hidden="true" />}
+        >
+          <div className="rounded-md border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-950">
+            <div className="flex gap-2">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p>
+                本機能は法的判断を行うものではありません。最終判断は専門担当者が行ってください。
+              </p>
+            </div>
+          </div>
+          <Card className="rounded-md">
+            <CardHeader>
+              <CardTitle>広告表現をチェック</CardTitle>
+              <CardDescription>
+                キーワードルールに該当する表現を検出し、確認を推奨する理由と修正例を保存します。
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form action={createCreativeReview} className="grid gap-3 md:grid-cols-3">
+                <Field label="タイトル"><TextInput name="title" /></Field>
+                <Field label="種別">
+                  <Select name="contentType" defaultValue="ad_copy">
+                    <option value="ad_copy">広告文</option>
+                    <option value="lp">LPテキスト</option>
+                    <option value="sns">SNS投稿</option>
+                    <option value="video_script">動画台本</option>
+                    <option value="banner_text">バナー文言</option>
+                    <option value="other">その他</option>
+                  </Select>
+                </Field>
+                <Field label="クライアント">
+                  <Select name="clientId" required={false}>
+                    <option value="">未選択</option>
+                    {clients.map((client) => (
+                      <option key={client.id} value={client.id}>{client.name}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="案件">
+                  <Select name="projectId" required={false}>
+                    <option value="">未選択</option>
+                    {projects.map((project) => (
+                      <option key={project.id} value={project.id}>{project.name}</option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="チェック対象テキスト">
+                  <TextArea name="originalText" />
+                </Field>
+                <div className="flex items-end">
+                  <Button className="w-full" type="submit">
+                    <SearchCheck className="size-4" />
+                    チェックする
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {creativeReviews.map((review) => {
+              const highCount = review.findings.filter((finding) => finding.severity === "high").length;
+              const mediumCount = review.findings.filter((finding) => finding.severity === "medium").length;
+              const lowCount = review.findings.filter((finding) => finding.severity === "low").length;
+              const requiresHumanReview = review.findings.some((finding) => finding.requiresHumanReview);
+
+              return (
+                <Card className="rounded-md" key={review.id}>
+                  <CardHeader>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          <CreativeRiskBadge value={review.overallRiskLevel} />
+                          <Badge variant="secondary">{creativeStatusLabel(review.status)}</Badge>
+                          {review.humanReviewed ? <Badge variant="default">人間レビュー済み</Badge> : null}
+                        </div>
+                        <CardTitle className="text-base">{review.title}</CardTitle>
+                        <CardDescription>
+                          {creativeContentTypeLabel(review.contentType)} / {review.user.name} / {formatDate(review.createdAt)}
+                        </CardDescription>
+                      </div>
+                      <DeleteButton kind="creative_review" id={review.id} />
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-sm">
+                    <div className="grid gap-2 sm:grid-cols-4">
+                      <div className="rounded-md border p-3">
+                        <p className="text-xs text-muted-foreground">検出件数</p>
+                        <p className="text-lg font-semibold">{review.findings.length}件</p>
+                      </div>
+                      <div className="rounded-md border p-3">
+                        <p className="text-xs text-muted-foreground">高</p>
+                        <p className="text-lg font-semibold text-red-600">{highCount}件</p>
+                      </div>
+                      <div className="rounded-md border p-3">
+                        <p className="text-xs text-muted-foreground">中</p>
+                        <p className="text-lg font-semibold text-yellow-700">{mediumCount}件</p>
+                      </div>
+                      <div className="rounded-md border p-3">
+                        <p className="text-xs text-muted-foreground">低</p>
+                        <p className="text-lg font-semibold text-blue-700">{lowCount}件</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {review.client ? <Badge variant="outline">{review.client.name}</Badge> : null}
+                      {review.project ? <Badge variant="outline">{review.project.name}</Badge> : null}
+                      {requiresHumanReview ? (
+                        <Badge className="border-red-200 bg-red-50 text-red-700" variant="outline">
+                          人間レビュー推奨
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary">通常確認</Badge>
+                      )}
+                    </div>
+                    <details className="rounded-md border p-3">
+                      <summary className="cursor-pointer font-medium">詳細を表示</summary>
+                      <div className="mt-3 space-y-3">
+                        <div>
+                          <p className="mb-1 text-xs font-semibold">入力テキスト</p>
+                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-sans text-xs leading-5">
+                            {review.originalText}
+                          </pre>
+                        </div>
+                        {review.findings.length === 0 ? (
+                          <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
+                            登録済みキーワードではリスク表現は検出されませんでした。ただし最終確認は専門担当者が行ってください。
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {review.findings.map((finding) => (
+                              <div className="rounded-md border p-3" key={finding.id}>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge variant="outline">{finding.matchedText}</Badge>
+                                  <Badge variant="secondary">{finding.category}</Badge>
+                                  <CreativeRiskBadge value={finding.severity} />
+                                  {finding.requiresHumanReview ? (
+                                    <Badge className="border-red-200 bg-red-50 text-red-700" variant="outline">
+                                      人間レビュー推奨
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                                <p className="mt-2 text-muted-foreground">理由: {finding.reason}</p>
+                                <p className="mt-1 rounded-md bg-muted p-2 text-xs">
+                                  修正例: {finding.suggestedRevision}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {isAdmin ? (
+                          <form action={updateCreativeReviewStatus} className="grid gap-3 rounded-md border p-3 md:grid-cols-3">
+                            <input type="hidden" name="id" value={review.id} />
+                            <Field label="ステータス">
+                              <Select name="status" defaultValue={review.status}>
+                                <option value="draft">下書き</option>
+                                <option value="reviewed">確認済み</option>
+                                <option value="approved">承認</option>
+                                <option value="rejected">差し戻し</option>
+                              </Select>
+                            </Field>
+                            <label className="flex items-center gap-2 pt-6 text-sm font-medium">
+                              <input name="humanReviewed" defaultChecked={review.humanReviewed} type="checkbox" />
+                              人間レビュー済み
+                            </label>
+                            <Button className="self-end" size="sm" type="submit">レビュー状態を更新</Button>
+                          </form>
+                        ) : null}
+                      </div>
+                    </details>
+                    {review.reviewer ? (
+                      <p className="text-xs text-muted-foreground">レビュー担当: {review.reviewer.name}</p>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              );
+            })}
+            {creativeReviews.length === 0 ? (
+              <Card className="rounded-md lg:col-span-2">
+                <CardContent className="p-4 text-sm text-muted-foreground">
+                  広告表現チェックはまだありません。広告文やLPテキストを入力してチェックしてください。
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
         </Panel>
 

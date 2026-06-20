@@ -25,7 +25,8 @@ type EntityKind =
   | "template"
   | "training"
   | "request"
-  | "log";
+  | "log"
+  | "creative_review";
 
 function text(formData: FormData, key: string) {
   return String(formData.get(key) ?? "").trim();
@@ -48,6 +49,179 @@ function optionalDate(formData: FormData, key: string) {
 function optionalId(formData: FormData, key: string) {
   const value = text(formData, key);
   return value || null;
+}
+
+const creativeReviewRules = [
+  {
+    keyword: "絶対",
+    category: "断定表現",
+    severity: "high",
+    reason: "成果や効果を断定している印象を与える可能性があります。",
+    suggestedRevision: "可能性があります、期待できます、など根拠に応じた表現へ調整してください。",
+  },
+  {
+    keyword: "必ず",
+    category: "断定表現",
+    severity: "high",
+    reason: "必ず成果が出るような断定表現として受け取られる可能性があります。",
+    suggestedRevision: "条件や個人差があることを踏まえた表現へ変更してください。",
+  },
+  {
+    keyword: "100%",
+    category: "断定表現",
+    severity: "high",
+    reason: "完全性を示す表現は根拠資料の確認が必要になる可能性があります。",
+    suggestedRevision: "実績値や調査条件を明記するか、断定を避けた表現へ調整してください。",
+  },
+  {
+    keyword: "誰でも",
+    category: "優良誤認リスク",
+    severity: "medium",
+    reason: "誰にでも同じ効果がある印象を与える可能性があります。",
+    suggestedRevision: "対象条件や個人差を踏まえた表現にしてください。",
+  },
+  {
+    keyword: "確実に",
+    category: "断定表現",
+    severity: "high",
+    reason: "結果を保証する表現として見られる可能性があります。",
+    suggestedRevision: "確実性を弱め、根拠の範囲内で表現してください。",
+  },
+  {
+    keyword: "No.1",
+    category: "根拠資料確認",
+    severity: "high",
+    reason: "No.1表示には調査条件、対象範囲、時点などの根拠確認が必要です。",
+    suggestedRevision: "調査機関、調査期間、対象範囲を併記するか、別表現を検討してください。",
+  },
+  {
+    keyword: "日本一",
+    category: "景表法リスク",
+    severity: "high",
+    reason: "最上級表示は客観的根拠の確認が必要になる可能性があります。",
+    suggestedRevision: "根拠資料を確認し、条件を明記してください。",
+  },
+  {
+    keyword: "業界初",
+    category: "根拠資料確認",
+    severity: "medium",
+    reason: "業界初表示は定義や調査範囲の確認が必要です。",
+    suggestedRevision: "業界の範囲と確認方法を明確にしてください。",
+  },
+  {
+    keyword: "医師も認めた",
+    category: "権威付け表現",
+    severity: "high",
+    reason: "専門家の推薦・関与を示す表現は根拠と表示条件の確認が必要です。",
+    suggestedRevision: "推薦の事実、範囲、個人名/所属の表示可否を確認してください。",
+  },
+  {
+    keyword: "専門家推薦",
+    category: "権威付け表現",
+    severity: "high",
+    reason: "権威付け表現として、推薦の実態や根拠確認が必要になる可能性があります。",
+    suggestedRevision: "推薦者、推薦条件、監修範囲を明記できるか確認してください。",
+  },
+  {
+    keyword: "飲むだけで",
+    category: "薬機法リスク",
+    severity: "high",
+    reason: "摂取だけで効果が出る印象を与える可能性があり、薬機法観点の確認を推奨します。",
+    suggestedRevision: "生活習慣や個人差を踏まえ、効果を断定しない表現にしてください。",
+  },
+  {
+    keyword: "痩せる",
+    category: "薬機法リスク",
+    severity: "high",
+    reason: "身体変化を直接うたう表現は薬機法・景表法観点の確認が必要です。",
+    suggestedRevision: "健康的な生活をサポート、など補助的な表現を検討してください。",
+  },
+  {
+    keyword: "治る",
+    category: "薬機法リスク",
+    severity: "high",
+    reason: "疾病の治癒を示す表現は薬機法上の確認を強く推奨します。",
+    suggestedRevision: "医薬品的な効能効果を示さない表現へ変更してください。",
+  },
+  {
+    keyword: "改善する",
+    category: "薬機法リスク",
+    severity: "medium",
+    reason: "身体状態や症状の改善を示す場合、商材によっては確認が必要です。",
+    suggestedRevision: "何を、どの範囲で、どの根拠に基づき表現できるか確認してください。",
+  },
+  {
+    keyword: "副作用なし",
+    category: "薬機法リスク",
+    severity: "high",
+    reason: "安全性を断定する表現として見られる可能性があります。",
+    suggestedRevision: "安全性について断定せず、注意事項や対象条件を確認してください。",
+  },
+  {
+    keyword: "完全無料",
+    category: "有利誤認リスク",
+    severity: "medium",
+    reason: "費用条件が限定的な場合、有利誤認につながる可能性があります。",
+    suggestedRevision: "無料範囲、期間、条件、追加費用の有無を明記してください。",
+  },
+  {
+    keyword: "今だけ必ず",
+    category: "有利誤認リスク",
+    severity: "medium",
+    reason: "限定性と確実性を組み合わせた訴求は条件確認を推奨します。",
+    suggestedRevision: "期間、対象、条件を明確にし、断定を避けてください。",
+  },
+  {
+    keyword: "返金保証",
+    category: "有利誤認リスク",
+    severity: "low",
+    reason: "保証条件が明確でない場合、誤認につながる可能性があります。",
+    suggestedRevision: "返金条件、対象期間、手続き、除外条件を併記してください。",
+  },
+  {
+    keyword: "最安値",
+    category: "景表法リスク",
+    severity: "high",
+    reason: "価格優位性の最上級表示には比較条件と根拠確認が必要です。",
+    suggestedRevision: "比較対象、調査日時、条件を明記するか別表現を検討してください。",
+  },
+  {
+    keyword: "効果を実感",
+    category: "薬機法リスク",
+    severity: "medium",
+    reason: "効果実感を示す表現は商材や表示文脈により確認が必要です。",
+    suggestedRevision: "個人の感想である旨や根拠範囲を確認してください。",
+  },
+] as const;
+
+function detectCreativeFindings(originalText: string) {
+  const normalized = originalText.toLowerCase();
+  const seen = new Set<string>();
+
+  return creativeReviewRules
+    .filter((rule) => normalized.includes(rule.keyword.toLowerCase()))
+    .filter((rule) => {
+      const key = `${rule.keyword}:${rule.category}`;
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    })
+    .map((rule) => ({
+      matchedText: rule.keyword,
+      category: rule.category,
+      severity: rule.severity,
+      reason: rule.reason,
+      suggestedRevision: rule.suggestedRevision,
+      requiresHumanReview: rule.severity === "high" || rule.severity === "medium",
+    }));
+}
+
+function overallCreativeRisk(findings: Array<{ severity: string }>) {
+  if (findings.some((finding) => finding.severity === "high")) return "high";
+  if (findings.some((finding) => finding.severity === "medium")) return "medium";
+  return "low";
 }
 
 function refresh() {
@@ -963,6 +1137,114 @@ export async function updateUsageLog(formData: FormData) {
   refresh();
 }
 
+export async function createCreativeReview(formData: FormData) {
+  const user = await requireUser();
+  const title = text(formData, "title");
+  const contentType = text(formData, "contentType");
+  const originalText = text(formData, "originalText");
+  const clientId = optionalId(formData, "clientId");
+  const projectId = optionalId(formData, "projectId");
+  const allowedContentTypes = new Set([
+    "ad_copy",
+    "lp",
+    "sns",
+    "video_script",
+    "banner_text",
+    "other",
+  ]);
+
+  if (!title || !originalText) {
+    throw new Error("タイトルとチェック対象テキストを入力してください。");
+  }
+  if (!allowedContentTypes.has(contentType)) {
+    throw new Error("広告表現チェックの種別が不正です。");
+  }
+
+  const [client, project] = await Promise.all([
+    clientId ? prisma.client.findUnique({ where: { id: clientId } }) : null,
+    projectId ? prisma.project.findUnique({ where: { id: projectId } }) : null,
+  ]);
+
+  if (clientId && (!client || client.organizationId !== user.organizationId)) {
+    throw new Error("対象のクライアントが見つかりません。");
+  }
+  if (projectId && (!project || project.organizationId !== user.organizationId)) {
+    throw new Error("対象の案件が見つかりません。");
+  }
+  if (clientId && project && project.clientId !== clientId) {
+    throw new Error("クライアントと案件の組み合わせが一致しません。");
+  }
+
+  const findings = detectCreativeFindings(originalText);
+  const review = await prisma.creativeReview.create({
+    data: {
+      organizationId: user.organizationId,
+      userId: user.id,
+      clientId: clientId ?? project?.clientId ?? null,
+      projectId,
+      title,
+      contentType,
+      originalText,
+      overallRiskLevel: overallCreativeRisk(findings),
+      status: "draft",
+      humanReviewed: false,
+      findings: {
+        create: findings.map((finding) => ({
+          organizationId: user.organizationId,
+          ...finding,
+        })),
+      },
+    },
+  });
+
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "CREATIVE_REVIEW_CREATED",
+    resourceType: "creative_review",
+    resourceId: review.id,
+    detail: `${title} の広告表現チェックを保存しました。`,
+  });
+  refresh();
+}
+
+export async function updateCreativeReviewStatus(formData: FormData) {
+  const user = await requireUser();
+  assertAdmin(user.role);
+  const id = text(formData, "id");
+  const status = text(formData, "status");
+  const allowedStatuses = new Set(["draft", "reviewed", "approved", "rejected"]);
+
+  if (!allowedStatuses.has(status)) {
+    throw new Error("広告表現チェックのステータスが不正です。");
+  }
+
+  const existing = await prisma.creativeReview.findUnique({ where: { id } });
+  if (!existing || existing.organizationId !== user.organizationId) {
+    throw new Error("対象の広告表現チェックが見つかりません。");
+  }
+
+  const humanReviewed = boolValue(formData, "humanReviewed");
+  await prisma.creativeReview.update({
+    where: { id },
+    data: {
+      status,
+      humanReviewed,
+      reviewerId: humanReviewed ? user.id : null,
+    },
+  });
+
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "CREATIVE_REVIEW_STATUS_UPDATED",
+    resourceType: "creative_review",
+    resourceId: id,
+    detail: `${existing.title} の広告表現チェックを ${status} に更新しました。`,
+  });
+  refresh();
+}
+
 export async function deleteEntity(kind: EntityKind, id: string) {
   const user = await requireUser();
 
@@ -988,6 +1270,19 @@ export async function deleteEntity(kind: EntityKind, id: string) {
       throw new Error("自分の利用ログのみ削除できます。");
     }
     await prisma.usageLog.delete({ where: { id } });
+    refresh();
+    return;
+  }
+
+  if (kind === "creative_review") {
+    const review = await prisma.creativeReview.findUnique({ where: { id } });
+    if (!review || review.organizationId !== user.organizationId) {
+      throw new Error("対象の広告表現チェックが見つかりません。");
+    }
+    if (user.role !== "ADMIN" && review.userId !== user.id) {
+      throw new Error("自分の広告表現チェックのみ削除できます。");
+    }
+    await prisma.creativeReview.delete({ where: { id } });
     refresh();
     return;
   }
