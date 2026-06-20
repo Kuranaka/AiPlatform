@@ -1,0 +1,8 @@
+-- AlterTable
+ALTER TABLE "Assessment" ADD COLUMN     "adoptionScore" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN     "answers" JSONB,
+ADD COLUMN     "issues" TEXT NOT NULL DEFAULT '',
+ADD COLUMN     "judgement" TEXT NOT NULL DEFAULT '',
+ADD COLUMN     "priorityActions" TEXT NOT NULL DEFAULT '',
+ADD COLUMN     "riskLevel" TEXT NOT NULL DEFAULT '',
+ADD COLUMN     "riskScore" INTEGER NOT NULL DEFAULT 0;

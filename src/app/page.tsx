@@ -37,7 +37,6 @@ import {
   deleteEntity,
   logout,
   reviewUsageRequest,
-  updateAssessment,
   updateClient,
   updatePolicyRule,
   updateProject,
@@ -280,6 +279,69 @@ function ReportBar({ label, value, max }: { label: string; value: number; max: n
   );
 }
 
+const diagnosisQuestions = [
+  {
+    id: "aiUsage",
+    label: "社員は生成AIを業務利用していますか？",
+    options: [["none", "未使用"], ["partial", "一部利用"], ["company", "全社的に利用"]],
+  },
+  {
+    id: "policy",
+    label: "社内AI利用ルールはありますか？",
+    options: [["none", "ない"], ["draft", "暫定あり"], ["documented", "明文化済み"]],
+  },
+  {
+    id: "clientDataPolicy",
+    label: "クライアント情報をAIに入力しないルールはありますか？",
+    options: [["none", "ない"], ["verbal", "口頭のみ"], ["documented", "明文化済み"]],
+  },
+  {
+    id: "usageLogs",
+    label: "AI利用ログを残していますか？",
+    options: [["none", "ない"], ["partial", "一部のみ"], ["company", "全社で記録"]],
+  },
+  {
+    id: "humanReview",
+    label: "AI生成物を人間が確認していますか？",
+    options: [["none", "していない"], ["partial", "一部"], ["always", "必ず確認"]],
+  },
+  {
+    id: "adRiskReview",
+    label: "広告表現リスクを確認していますか？",
+    options: [["none", "していない"], ["owner", "担当者判断"], ["ruled", "ルール化済み"]],
+  },
+  {
+    id: "training",
+    label: "社員研修を実施していますか？",
+    options: [["none", "未実施"], ["partial", "一部実施"], ["all", "全員実施"]],
+  },
+  {
+    id: "templates",
+    label: "業務別プロンプトテンプレートはありますか？",
+    options: [["none", "ない"], ["personal", "個人ごと"], ["company", "会社で管理"]],
+  },
+  {
+    id: "clientApproval",
+    label: "クライアントごとのAI利用可否を確認していますか？",
+    options: [["none", "していない"], ["partial", "一部"], ["each", "案件ごとに確認"]],
+  },
+  {
+    id: "effectMeasurement",
+    label: "AI導入効果を測定していますか？",
+    options: [["none", "していない"], ["intuition", "感覚値"], ["logs", "ログで測定"]],
+  },
+  {
+    id: "toolRegistry",
+    label: "利用可能なAIツールを台帳管理していますか？",
+    options: [["none", "していない"], ["partial", "一部のみ"], ["managed", "台帳管理済み"]],
+  },
+  {
+    id: "approvalFlow",
+    label: "AI利用前の申請・承認フローはありますか？",
+    options: [["none", "ない"], ["highRisk", "高リスクのみ"], ["all", "全社で運用"]],
+  },
+] as const;
+
 export default async function Home({
   searchParams,
 }: {
@@ -383,44 +445,53 @@ export default async function Home({
   ];
   const setupDone = setupItems.filter((item) => item.done).length;
   const setupProgress = percent(setupDone, setupItems.length);
+  const latestAssessment = assessments[0];
   const maturityScore =
-    assessments.length > 0
-      ? Math.round(assessments.reduce((sum, assessment) => sum + assessment.score, 0) / assessments.length)
+    latestAssessment
+      ? latestAssessment.adoptionScore || latestAssessment.score
       : 0;
   const highRiskToolCount = tools.filter((tool) => tool.riskLevel === "HIGH").length;
   const highRiskPolicyCount = policies.filter((policy) => policy.severity === "HIGH").length;
   const uncheckedRequestCount = requests.filter(
     (request) => !request.clientCheck || !request.legalCheck || !request.copyrightCheck,
   ).length;
-  const riskScore = Math.min(
-    100,
-    Math.round(highRiskToolCount * 18 + highRiskPolicyCount * 10 + uncheckedRequestCount * 12 + logs.filter((log) => log.riskIncident).length * 20),
-  );
+  const riskScore = latestAssessment
+    ? latestAssessment.riskScore
+    : Math.min(
+        100,
+        Math.round(highRiskToolCount * 18 + highRiskPolicyCount * 10 + uncheckedRequestCount * 12 + logs.filter((log) => log.riskIncident).length * 20),
+      );
   const overallJudgement =
-    maturityScore >= 75 && riskScore <= 35
+    latestAssessment?.judgement ||
+    (maturityScore >= 75 && riskScore <= 35
       ? "拡大運用フェーズ"
       : maturityScore >= 55 && riskScore <= 60
         ? "標準化フェーズ"
-        : "初期整備フェーズ";
+        : "初期整備フェーズ");
   const diagnosisComment =
-    maturityScore < 55
+    latestAssessment?.recommendation ||
+    (maturityScore < 55
       ? "まずはAI利用ルールと社員研修から始めることを推奨します。"
       : riskScore > 60
         ? "クライアント情報・個人情報の入力禁止ルールと利用申請フローの整備を優先してください。"
         : maturityScore >= 75 && riskScore <= 35
           ? "業務別テンプレート整備と効果測定の強化を進める段階です。"
-          : "ルール、申請、ログを月次で振り返りながら定着を進める段階です。";
-  const currentIssues = [
-    policies.length === 0 ? "社内AI利用ルールが未整備です。" : null,
-    trainings.length === 0 || trainingRate < 80 ? "研修完了率を引き上げる余地があります。" : null,
-    uncheckedRequestCount > 0 ? "確認項目が未完了の利用申請があります。" : null,
-    logs.length === 0 ? "効果測定に使う利用ログが不足しています。" : null,
-  ].filter(Boolean);
-  const priorityActions = [
-    "未公開キャンペーン情報・個人情報の入力禁止ルールを再周知",
-    "承認済み申請から利用ログを作成し、削減時間を毎月集計",
-    "広告文案、LP、SNS、媒体審査のテンプレートを部署別に拡充",
-  ];
+          : "ルール、申請、ログを月次で振り返りながら定着を進める段階です。");
+  const currentIssues = latestAssessment?.issues
+    ? latestAssessment.issues.split("\n").filter(Boolean)
+    : [
+        policies.length === 0 ? "社内AI利用ルールが未整備です。" : null,
+        trainings.length === 0 || trainingRate < 80 ? "研修完了率を引き上げる余地があります。" : null,
+        uncheckedRequestCount > 0 ? "確認項目が未完了の利用申請があります。" : null,
+        logs.length === 0 ? "効果測定に使う利用ログが不足しています。" : null,
+      ].filter(Boolean);
+  const priorityActions = latestAssessment?.priorityActions
+    ? latestAssessment.priorityActions.split("\n").filter(Boolean)
+    : [
+        "未公開キャンペーン情報・個人情報の入力禁止ルールを再周知",
+        "承認済み申請から利用ログを作成し、削減時間を毎月集計",
+        "広告文案、LP、SNS、媒体審査のテンプレートを部署別に拡充",
+      ];
   const reportStart = monthStart(params.from);
   const reportEnd = monthEnd(reportStart, params.to);
   const hourlyRate = Number(params.hourlyRate ?? 3000) || 3000;
@@ -809,15 +880,28 @@ export default async function Home({
           {isAdmin ? (
             <Card className="rounded-md">
               <CardHeader>
-                <CardTitle>診断を追加</CardTitle>
+                <CardTitle>AI活用診断を実施</CardTitle>
+                <CardDescription>
+                  12問の選択式質問に回答すると、AI活用成熟度スコアとAI運用リスクスコアを自動算出します。
+                </CardDescription>
               </CardHeader>
               <CardContent>
                 <form action={createAssessment} className="grid gap-3 md:grid-cols-2">
-                  <Field label="カテゴリ"><TextInput name="category" /></Field>
-                  <Field label="スコア"><TextInput name="score" type="number" defaultValue={60} /></Field>
-                  <Field label="現状メモ"><TextArea name="note" /></Field>
-                  <Field label="推奨アクション"><TextArea name="recommendation" /></Field>
-                  <Button className="md:col-span-2" type="submit"><Plus className="size-4" />追加</Button>
+                  {diagnosisQuestions.map((question, index) => (
+                    <Field key={question.id} label={`${index + 1}. ${question.label}`}>
+                      <Select name={question.id}>
+                        {question.options.map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ))}
+                  <Button className="md:col-span-2" type="submit">
+                    <Plus className="size-4" />
+                    自動診断を保存
+                  </Button>
                 </form>
               </CardContent>
             </Card>
@@ -829,26 +913,43 @@ export default async function Home({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <CardTitle className="text-base">{assessment.category}</CardTitle>
-                      <CardDescription>スコア {assessment.score}/100</CardDescription>
+                      <CardDescription>{formatDate(assessment.createdAt)}</CardDescription>
                     </div>
                     {isAdmin ? <DeleteButton kind="assessment" id={assessment.id} /> : null}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
-                  <p>{assessment.note}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-md border p-3">
+                      <p className="text-xs text-muted-foreground">AI活用成熟度</p>
+                      <p className="text-xl font-semibold">{assessment.adoptionScore || assessment.score}</p>
+                    </div>
+                    <div className="rounded-md border p-3">
+                      <p className="text-xs text-muted-foreground">AI運用リスク</p>
+                      <p className="text-xl font-semibold">{assessment.riskScore}</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Badge variant="secondary">{assessment.judgement || assessment.note}</Badge>
+                    <Badge variant={assessment.riskLevel === "高リスク" ? "destructive" : "secondary"}>
+                      {assessment.riskLevel || "リスク未算出"}
+                    </Badge>
+                  </div>
                   <p className="text-muted-foreground">{assessment.recommendation}</p>
+                  {assessment.priorityActions ? (
+                    <div className="rounded-md bg-muted p-3">
+                      <p className="mb-1 font-medium">優先対応項目</p>
+                      <ul className="space-y-1 text-xs text-muted-foreground">
+                        {assessment.priorityActions.split("\n").map((action) => (
+                          <li key={action}>・{action}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   {isAdmin ? (
-                    <details className="rounded-md border p-3">
-                      <summary className="cursor-pointer text-sm font-medium">編集</summary>
-                      <form action={updateAssessment} className="mt-3 grid gap-3">
-                        <input type="hidden" name="id" value={assessment.id} />
-                        <Field label="カテゴリ"><TextInput name="category" defaultValue={assessment.category} /></Field>
-                        <Field label="スコア"><TextInput name="score" type="number" defaultValue={assessment.score} /></Field>
-                        <Field label="現状メモ"><TextArea name="note" defaultValue={assessment.note} /></Field>
-                        <Field label="推奨アクション"><TextArea name="recommendation" defaultValue={assessment.recommendation} /></Field>
-                        <Button size="sm" type="submit">保存</Button>
-                      </form>
-                    </details>
+                    <p className="text-xs text-muted-foreground">
+                      スコアは回答から自動算出されます。再診断する場合は上の質問フォームを送信してください。
+                    </p>
                   ) : null}
                 </CardContent>
               </Card>

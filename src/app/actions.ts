@@ -116,17 +116,188 @@ export async function logout() {
   redirect("/login");
 }
 
+const diagnosisQuestions = [
+  {
+    id: "aiUsage",
+    label: "社員は生成AIを業務利用していますか？",
+    options: {
+      none: { label: "未使用", adoption: 0, risk: 65, priority: "まずは低リスク業務で生成AIの試行利用を開始する" },
+      partial: { label: "一部利用", adoption: 50, risk: 45 },
+      company: { label: "全社的に利用", adoption: 100, risk: 30 },
+    },
+  },
+  {
+    id: "policy",
+    label: "社内AI利用ルールはありますか？",
+    options: {
+      none: { label: "ない", adoption: 0, risk: 100, priority: "AI利用ルールを明文化する" },
+      draft: { label: "暫定あり", adoption: 50, risk: 55 },
+      documented: { label: "明文化済み", adoption: 100, risk: 10 },
+    },
+  },
+  {
+    id: "clientDataPolicy",
+    label: "クライアント情報をAIに入力しないルールはありますか？",
+    options: {
+      none: { label: "ない", adoption: 0, risk: 100, priority: "クライアント情報・個人情報の入力禁止ルールを明文化する" },
+      verbal: { label: "口頭のみ", adoption: 45, risk: 70 },
+      documented: { label: "明文化済み", adoption: 100, risk: 10 },
+    },
+  },
+  {
+    id: "usageLogs",
+    label: "AI利用ログを残していますか？",
+    options: {
+      none: { label: "ない", adoption: 0, risk: 85, priority: "AI利用ログ運用を開始する" },
+      partial: { label: "一部のみ", adoption: 55, risk: 50 },
+      company: { label: "全社で記録", adoption: 100, risk: 15 },
+    },
+  },
+  {
+    id: "humanReview",
+    label: "AI生成物を人間が確認していますか？",
+    options: {
+      none: { label: "していない", adoption: 0, risk: 100, priority: "AI生成物の人間レビューを必須化する" },
+      partial: { label: "一部", adoption: 55, risk: 55 },
+      always: { label: "必ず確認", adoption: 100, risk: 10 },
+    },
+  },
+  {
+    id: "adRiskReview",
+    label: "広告表現リスクを確認していますか？",
+    options: {
+      none: { label: "していない", adoption: 0, risk: 100, priority: "薬機法・景表法・媒体審査リスクの確認フローを整備する" },
+      owner: { label: "担当者判断", adoption: 50, risk: 60 },
+      ruled: { label: "ルール化済み", adoption: 100, risk: 15 },
+    },
+  },
+  {
+    id: "training",
+    label: "社員研修を実施していますか？",
+    options: {
+      none: { label: "未実施", adoption: 0, risk: 85, priority: "社員向け生成AI安全利用研修を実施する" },
+      partial: { label: "一部実施", adoption: 55, risk: 50 },
+      all: { label: "全員実施", adoption: 100, risk: 15 },
+    },
+  },
+  {
+    id: "templates",
+    label: "業務別プロンプトテンプレートはありますか？",
+    options: {
+      none: { label: "ない", adoption: 0, risk: 55, priority: "業務別プロンプトテンプレートを会社管理にする" },
+      personal: { label: "個人ごと", adoption: 55, risk: 45 },
+      company: { label: "会社で管理", adoption: 100, risk: 15 },
+    },
+  },
+  {
+    id: "clientApproval",
+    label: "クライアントごとのAI利用可否を確認していますか？",
+    options: {
+      none: { label: "していない", adoption: 0, risk: 100, priority: "案件ごとのAI利用可否確認フローを整備する" },
+      partial: { label: "一部", adoption: 50, risk: 60 },
+      each: { label: "案件ごとに確認", adoption: 100, risk: 10 },
+    },
+  },
+  {
+    id: "effectMeasurement",
+    label: "AI導入効果を測定していますか？",
+    options: {
+      none: { label: "していない", adoption: 0, risk: 65, priority: "削減時間と品質スコアを利用ログで測定する" },
+      intuition: { label: "感覚値", adoption: 50, risk: 45 },
+      logs: { label: "ログで測定", adoption: 100, risk: 15 },
+    },
+  },
+  {
+    id: "toolRegistry",
+    label: "利用可能なAIツールを台帳管理していますか？",
+    options: {
+      none: { label: "していない", adoption: 0, risk: 80, priority: "AIツール台帳を作成し、承認済みツールを明確化する" },
+      partial: { label: "一部のみ", adoption: 55, risk: 45 },
+      managed: { label: "台帳管理済み", adoption: 100, risk: 10 },
+    },
+  },
+  {
+    id: "approvalFlow",
+    label: "AI利用前の申請・承認フローはありますか？",
+    options: {
+      none: { label: "ない", adoption: 0, risk: 85, priority: "高リスク案件のAI利用申請・承認フローを整備する" },
+      highRisk: { label: "高リスクのみ", adoption: 65, risk: 35 },
+      all: { label: "全社で運用", adoption: 100, risk: 10 },
+    },
+  },
+] as const;
+
+function scoreBand(score: number) {
+  if (score <= 30) return "導入準備段階";
+  if (score <= 60) return "一部活用段階";
+  if (score <= 80) return "運用定着段階";
+  return "高度活用段階";
+}
+
+function riskBand(score: number) {
+  if (score <= 30) return "低リスク";
+  if (score <= 60) return "中リスク";
+  return "高リスク";
+}
+
 export async function createAssessment(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
 
+  const answers = diagnosisQuestions.map((question) => {
+    const selected = text(formData, question.id) as keyof typeof question.options;
+    const option = question.options[selected] ?? Object.values(question.options)[0];
+
+    return {
+      questionId: question.id,
+      question: question.label,
+      value: selected,
+      answer: option.label,
+      adoption: option.adoption,
+      risk: option.risk,
+      priority: "priority" in option ? option.priority : null,
+    };
+  });
+  const adoptionScore = Math.round(
+    answers.reduce((sum, answer) => sum + answer.adoption, 0) / answers.length,
+  );
+  const riskScore = Math.round(
+    answers.reduce((sum, answer) => sum + answer.risk, 0) / answers.length,
+  );
+  const priorities = answers
+    .map((answer) => answer.priority ?? "")
+    .filter((priority) => priority.length > 0);
+  const priorityActions = priorities.length > 0
+    ? priorities
+    : ["業務別テンプレート整備と効果測定の強化を継続する"];
+  const issues = answers
+    .filter((answer) => answer.risk >= 70 || answer.adoption <= 30)
+    .map((answer) => `${answer.question}: ${answer.answer}`);
+  const judgement = scoreBand(adoptionScore);
+  const riskLevel = riskBand(riskScore);
+  const recommendation =
+    adoptionScore <= 30
+      ? "まずはAI利用ルールと社員研修から始めることを推奨します。"
+      : riskScore >= 61
+        ? "クライアント情報・個人情報の入力禁止ルールと利用申請フローの整備を優先してください。"
+        : adoptionScore >= 81 && riskScore <= 30
+          ? "業務別テンプレート整備と効果測定の強化を推奨します。"
+          : "申請、ログ、レビューの運用を標準化し、月次で改善してください。";
+
   await prisma.assessment.create({
     data: {
       organizationId: user.organizationId,
-      category: text(formData, "category"),
-      score: numberValue(formData, "score"),
-      note: text(formData, "note"),
-      recommendation: text(formData, "recommendation"),
+      category: "AI導入自動診断",
+      score: adoptionScore,
+      adoptionScore,
+      riskScore,
+      riskLevel,
+      judgement,
+      answers,
+      issues: issues.length > 0 ? issues.join("\n") : "重大な未整備項目はありません。",
+      priorityActions: priorityActions.join("\n"),
+      note: `${judgement} / ${riskLevel}`,
+      recommendation,
       createdById: user.id,
     },
   });

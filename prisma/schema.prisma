@@ -77,17 +77,24 @@ model User {
 }
 
 model Assessment {
-  id             String       @id @default(cuid())
-  organizationId String
-  category       String
-  score          Int
-  note           String
-  recommendation String
-  createdById    String?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  id              String       @id @default(cuid())
+  organizationId  String
+  category        String
+  score           Int
+  adoptionScore   Int          @default(0)
+  riskScore       Int          @default(0)
+  riskLevel       String       @default("")
+  judgement       String       @default("")
+  answers         Json?
+  issues          String       @default("")
+  priorityActions String       @default("")
+  note            String
+  recommendation  String
+  createdById     String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy       User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
 }
 
 model WorkflowInventory {
