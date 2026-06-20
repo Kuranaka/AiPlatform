@@ -375,6 +375,15 @@ function formatCurrency(value: number) {
   }).format(value);
 }
 
+function formatNumber(value: number) {
+  return new Intl.NumberFormat("ja-JP").format(value);
+}
+
+function formatSavedTime(minutes: number) {
+  const hours = Math.round((minutes / 60) * 10) / 10;
+  return `${hours}h (${formatNumber(minutes)}分)`;
+}
+
 function groupTotals<T>(
   rows: T[],
   keyFor: (row: T) => string,
@@ -389,15 +398,82 @@ function groupTotals<T>(
   ).sort((a, b) => b[1] - a[1]);
 }
 
-function ReportBar({ label, value, max }: { label: string; value: number; max: number }) {
+function ReportToneBadge({ label, tone }: { label: string; tone: "good" | "watch" | "risk" | "neutral" }) {
+  const className =
+    tone === "risk"
+      ? "border-transparent bg-red-600 text-white"
+      : tone === "watch"
+        ? "border-yellow-300 bg-yellow-100 text-yellow-900"
+        : tone === "good"
+          ? "border-green-200 bg-green-50 text-green-800"
+          : "border-blue-200 bg-blue-50 text-blue-800";
+
   return (
-    <div className="space-y-1">
-      <div className="flex justify-between gap-3 text-sm">
-        <span className="truncate">{label}</span>
-        <span className="shrink-0">{value}</span>
-      </div>
-      <ProgressBar value={Math.max(6, Math.min(100, (value / Math.max(max, 1)) * 100))} />
-    </div>
+    <Badge className={className} variant="outline">
+      {label}
+    </Badge>
+  );
+}
+
+function BreakdownTable({
+  title,
+  description,
+  rows,
+  valueLabel,
+  formatValue,
+  emptyTitle,
+  emptyDescription,
+}: {
+  title: string;
+  description: string;
+  rows: [string, number][];
+  valueLabel: string;
+  formatValue: (value: number) => string;
+  emptyTitle: string;
+  emptyDescription: string;
+}) {
+  const max = Math.max(...rows.map(([, value]) => value), 1);
+
+  return (
+    <Card className="min-w-0 rounded-md">
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
+      </CardHeader>
+      <CardContent className="min-w-0">
+        {rows.length > 0 ? (
+          <div className="w-full min-w-0 overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-sm">
+              <thead className="border-b text-muted-foreground">
+                <tr>
+                  <th className="py-2 pr-4 font-medium">項目</th>
+                  <th className="py-2 pr-4 font-medium">{valueLabel}</th>
+                  <th className="py-2 font-medium">構成比</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {rows.map(([label, value]) => (
+                  <tr key={label}>
+                    <td className="max-w-64 py-3 pr-4 font-medium">
+                      <span className="line-clamp-2">{label}</span>
+                    </td>
+                    <td className="whitespace-nowrap py-3 pr-4">{formatValue(value)}</td>
+                    <td className="min-w-36 py-3">
+                      <ProgressBar value={Math.max(6, Math.min(100, (value / max) * 100))} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="rounded-md border border-dashed bg-muted/20 p-4 text-sm">
+            <p className="font-medium">{emptyTitle}</p>
+            <p className="mt-1 text-muted-foreground">{emptyDescription}</p>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -628,13 +704,26 @@ export default async function Home({
       : 0;
   const pendingRequests = requests.filter((request) => request.status === "PENDING").length;
   const approvedRequests = requests.filter((request) => request.status === "APPROVED");
-  const completedTrainings = trainings.flatMap((training) => training.completions).filter(
-    (completion) => completion.status === "COMPLETED",
-  ).length;
-  const trainingRate =
-    trainings.length * users.length > 0
-      ? Math.round((completedTrainings / (trainings.length * users.length)) * 100)
-      : 0;
+  const trainingTargetCount = trainings.reduce(
+    (sum, training) =>
+      sum + users.filter((targetUser) => !training.requiredFor || training.requiredFor === targetUser.role).length,
+    0,
+  );
+  const completedTrainings = trainings.reduce(
+    (sum, training) =>
+      sum +
+      training.completions.filter(
+        (completion) =>
+          completion.status === "COMPLETED" &&
+          users.some(
+            (targetUser) =>
+              targetUser.id === completion.userId &&
+              (!training.requiredFor || training.requiredFor === targetUser.role),
+          ),
+      ).length,
+    0,
+  );
+  const trainingRate = percent(completedTrainings, trainingTargetCount);
   const loggableRequests = approvedRequests.filter(
     (request) => isAdmin || request.applicantId === user.id,
   );
@@ -708,10 +797,12 @@ export default async function Home({
       ];
   const reportStart = monthStart(params.from);
   const reportEnd = monthEnd(reportStart, params.to);
-  const hourlyRate = Number(params.hourlyRate ?? 3000) || 3000;
+  const parsedHourlyRate = Number(params.hourlyRate ?? 3000);
+  const hourlyRate = Number.isFinite(parsedHourlyRate) && parsedHourlyRate >= 0 ? parsedHourlyRate : 3000;
   const inPeriod = (date: Date) => date >= reportStart && date <= reportEnd;
   const monthlyLogs = logs.filter((log) => inPeriod(log.createdAt));
   const monthlyRequests = requests.filter((request) => inPeriod(request.createdAt));
+  const monthlyCreativeReviews = creativeReviews.filter((review) => inPeriod(review.createdAt));
   const monthlyMinutesSaved = monthlyLogs.reduce((sum, log) => sum + log.minutesSaved, 0);
   const monthlyHoursSaved = Math.round((monthlyMinutesSaved / 60) * 10) / 10;
   const estimatedCostSaved = monthlyHoursSaved * hourlyRate;
@@ -724,17 +815,92 @@ export default async function Home({
     (log) => log.riskIncident || log.tool?.riskLevel === "HIGH",
   ).length;
   const monthlyUnreviewedLogs = monthlyLogs.filter((log) => !log.humanReviewed).length;
+  const monthlyApprovedRequests = monthlyRequests.filter((request) => request.status === "APPROVED").length;
+  const monthlyRejectedRequests = monthlyRequests.filter((request) => request.status === "REJECTED").length;
+  const monthlyUncheckedRequests = monthlyRequests.filter(
+    (request) => !request.clientCheck || !request.legalCheck || !request.copyrightCheck,
+  ).length;
+  const monthlyHighRiskCreativeReviews = monthlyCreativeReviews.filter(
+    (review) => review.overallRiskLevel === "high",
+  ).length;
+  const monthlyCreativeHumanReviewRecommended = monthlyCreativeReviews.filter((review) =>
+    review.findings.some((finding) => finding.requiresHumanReview || finding.severity === "high"),
+  ).length;
+  const monthlyUnreviewedCreativeReviews = monthlyCreativeReviews.filter((review) => !review.humanReviewed).length;
   const monthlyWorkTypeTotals = groupTotals(monthlyLogs, (log) => log.workType, (log) => log.minutesSaved);
   const monthlyToolTotals = groupTotals(monthlyLogs, (log) => log.tool?.name ?? "ツール未選択");
   const monthlyTemplateTotals = groupTotals(monthlyLogs, (log) => log.template?.title ?? "テンプレート未選択");
   const monthlyClientTotals = groupTotals(monthlyLogs, (log) => log.project?.client.name ?? "クライアント未選択");
-  const monthlyMaxMinutes = Math.max(...monthlyWorkTypeTotals.map(([, value]) => value), 1);
+  const topWorkType = monthlyWorkTypeTotals[0];
+  const monthlyRiskSummary = [
+    {
+      label: "高リスク利用",
+      value: monthlyHighRiskLogs,
+      note: "リスク事象あり、または高リスクAIツールの利用ログ",
+      tone: monthlyHighRiskLogs > 0 ? "risk" : "good",
+    },
+    {
+      label: "人間レビュー未実施",
+      value: monthlyUnreviewedLogs,
+      note: "クライアント提出前確認が未記録の利用ログ",
+      tone: monthlyUnreviewedLogs > 0 ? "watch" : "good",
+    },
+    {
+      label: "申請チェック未完了",
+      value: monthlyUncheckedRequests,
+      note: "クライアント確認、法務/媒体審査、権利確認のいずれかが未チェック",
+      tone: monthlyUncheckedRequests > 0 ? "watch" : "good",
+    },
+    {
+      label: "高リスク広告表現チェック",
+      value: monthlyHighRiskCreativeReviews,
+      note: "法的判断ではなく、確認を推奨する高リスク候補",
+      tone: monthlyHighRiskCreativeReviews > 0 ? "risk" : "good",
+    },
+    {
+      label: "人間レビュー推奨の広告表現",
+      value: monthlyCreativeHumanReviewRecommended,
+      note: "検出結果で人間レビューが推奨された広告表現チェック",
+      tone: monthlyCreativeHumanReviewRecommended > 0 ? "watch" : "good",
+    },
+    {
+      label: "広告表現チェック未レビュー",
+      value: monthlyUnreviewedCreativeReviews,
+      note: "adminレビューが未記録の広告表現チェック",
+      tone: monthlyUnreviewedCreativeReviews > 0 ? "watch" : "good",
+    },
+  ] as const;
+  const monthlyKpis = [
+    { label: "AI利用件数", value: `${monthlyLogs.length}件`, tone: "neutral" },
+    { label: "利用ユーザー数", value: `${monthlyUsers}人`, tone: "neutral" },
+    { label: "承認申請件数", value: `${monthlyRequests.length}件`, tone: "neutral" },
+    { label: "承認件数", value: `${monthlyApprovedRequests}件`, tone: "good" },
+    { label: "却下件数", value: `${monthlyRejectedRequests}件`, tone: monthlyRejectedRequests > 0 ? "watch" : "neutral" },
+    { label: "総削減時間", value: `${monthlyHoursSaved}h`, tone: "good" },
+    { label: "推定削減コスト", value: formatCurrency(estimatedCostSaved), tone: "good" },
+    { label: "平均品質スコア", value: `${monthlyQuality}/5`, tone: monthlyQuality >= 4 ? "good" : "neutral" },
+    { label: "高リスク利用件数", value: `${monthlyHighRiskLogs}件`, tone: monthlyHighRiskLogs > 0 ? "risk" : "good" },
+    { label: "人間レビュー未実施件数", value: `${monthlyUnreviewedLogs}件`, tone: monthlyUnreviewedLogs > 0 ? "watch" : "good" },
+    { label: "広告表現チェック件数", value: `${monthlyCreativeReviews.length}件`, tone: "neutral" },
+    { label: "高リスク広告表現チェック件数", value: `${monthlyHighRiskCreativeReviews}件`, tone: monthlyHighRiskCreativeReviews > 0 ? "risk" : "good" },
+    { label: "研修完了率", value: `${trainingRate}%`, tone: trainingRate >= 80 ? "good" : "watch" },
+  ] as const;
   const monthlyImprovementSuggestions = [
-    monthlyUnreviewedLogs > 0 ? "人間レビュー未実施のログをレビュー済みに更新し、クライアント提出前チェックを徹底しましょう。" : null,
-    monthlyHighRiskLogs > 0 ? "高リスク利用はツール台帳の利用条件と社内ルールを再確認しましょう。" : null,
-    monthlyLogs.length < 5 ? "利用ログ件数が少ないため、承認済み申請からログ作成する運用を定着させましょう。" : null,
-    "削減時間が大きい業務のテンプレートを標準化し、研修教材へ反映しましょう。",
+    monthlyUnreviewedLogs > 0 ? "人間レビュー未実施ログが多い場合は、AI生成物の人間レビュー運用を徹底してください。" : null,
+    monthlyHighRiskLogs > 0 ? "高リスク利用が多い場合は、入力データ種別とクライアント情報の取り扱いルールを見直してください。" : null,
+    trainingRate < 80 ? "研修完了率が低い場合は、必須研修の受講を促してください。" : null,
+    topWorkType && topWorkType[1] >= 60
+      ? `${topWorkType[0]}の削減時間が大きいため、この業務のプロンプトテンプレートを標準化してください。`
+      : null,
+    monthlyLogs.length < 5 ? "利用ログが少ない場合は、承認済み申請から利用ログを作成する運用を促してください。" : null,
+    monthlyHighRiskCreativeReviews > 0
+      ? "高リスク候補の広告表現チェックは、薬機法・景表法・媒体審査・クライアント確認の観点で専門担当者の確認を推奨します。"
+      : null,
   ].filter(Boolean);
+  const visibleImprovementSuggestions =
+    monthlyImprovementSuggestions.length > 0
+      ? monthlyImprovementSuggestions
+      : ["今月は大きなリスク偏りは見られません。削減時間が伸びている業務のテンプレート標準化と、ログ記録の継続を進めてください。"];
   const latestDiagnosisRecommendations = buildDiagnosisRecommendations(
     latestAssessment?.answers,
     maturityScore,
@@ -1020,12 +1186,23 @@ export default async function Home({
           <Panel
             id="monthly-report"
             title="月次AI活用レポート"
-            description="期間と時給単価を指定して、AI利用状況、削減時間、推定削減コスト、改善提案を確認します。"
+            description="経営者・管理者・導入支援担当者に、生成AI導入の効果と運用リスクを説明するための月次サマリーです。"
             icon={<CalendarDays className="size-4" aria-hidden="true" />}
           >
-            <Card className="rounded-md">
+            <Card className="rounded-md border-primary/20 bg-primary/5">
               <CardHeader>
-                <CardTitle>レポート条件</CardTitle>
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                  <div>
+                    <CardTitle>レポート条件</CardTitle>
+                    <CardDescription>
+                      {formatDate(reportStart)} から {formatDate(reportEnd)} までを集計。推定削減コスト = 総削減時間 x 時給単価で算出します。
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <ReportToneBadge label={`時給 ${formatCurrency(hourlyRate)}`} tone="neutral" />
+                    <ReportToneBadge label={`削減 ${formatSavedTime(monthlyMinutesSaved)}`} tone="good" />
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
                 <form className="grid gap-3 md:grid-cols-4" method="get" action="/">
@@ -1044,80 +1221,157 @@ export default async function Home({
                 </form>
               </CardContent>
             </Card>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {[
-                ["AI利用件数", `${monthlyLogs.length}件`],
-                ["承認申請件数", `${monthlyRequests.length}件`],
-                ["承認件数", `${monthlyRequests.filter((request) => request.status === "APPROVED").length}件`],
-                ["却下件数", `${monthlyRequests.filter((request) => request.status === "REJECTED").length}件`],
-                ["利用ユーザー数", `${monthlyUsers}人`],
-                ["総削減時間", `${monthlyHoursSaved}h`],
-                ["推定削減コスト", formatCurrency(estimatedCostSaved)],
-                ["平均品質スコア", `${monthlyQuality}/5`],
-                ["高リスク利用件数", `${monthlyHighRiskLogs}件`],
-                ["人間レビュー未実施", `${monthlyUnreviewedLogs}件`],
-              ].map(([label, value]) => (
-                <Card className="rounded-md" key={label}>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+              {monthlyKpis.map((item) => (
+                <Card className="rounded-md" key={item.label}>
                   <CardContent className="p-4">
-                    <p className="text-sm text-muted-foreground">{label}</p>
-                    <p className="mt-1 text-xl font-semibold">{value}</p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm text-muted-foreground">{item.label}</p>
+                        <p className="mt-1 text-xl font-semibold">{item.value}</p>
+                      </div>
+                      <ReportToneBadge
+                        label={item.tone === "risk" ? "要確認" : item.tone === "watch" ? "注意" : item.tone === "good" ? "良好" : "集計"}
+                        tone={item.tone}
+                      />
+                    </div>
                   </CardContent>
                 </Card>
               ))}
             </div>
+
             <div className="grid gap-4 lg:grid-cols-2">
               <Card className="rounded-md">
                 <CardHeader>
-                  <CardTitle>業務別削減時間</CardTitle>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <CardTitle>経営向けサマリー</CardTitle>
+                      <CardDescription>効果と運用課題を一枚で説明するための要点</CardDescription>
+                    </div>
+                    <ReportToneBadge label={estimatedCostSaved > 0 ? "効果あり" : "ログ待ち"} tone={estimatedCostSaved > 0 ? "good" : "neutral"} />
+                  </div>
                 </CardHeader>
-                <CardContent className="space-y-3">
-                  {monthlyWorkTypeTotals.length > 0 ? monthlyWorkTypeTotals.map(([label, value]) => (
-                    <ReportBar key={label} label={label} value={value} max={monthlyMaxMinutes} />
-                  )) : (
-                    <div className="rounded-md border border-dashed bg-muted/20 p-4 text-sm">
-                      <p className="font-medium">指定期間の利用ログはありません</p>
+                <CardContent className="space-y-4 text-sm">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-md border bg-background p-3">
+                      <p className="text-muted-foreground">総削減時間</p>
+                      <p className="mt-1 text-lg font-semibold">{formatSavedTime(monthlyMinutesSaved)}</p>
+                    </div>
+                    <div className="rounded-md border bg-background p-3">
+                      <p className="text-muted-foreground">推定削減コスト</p>
+                      <p className="mt-1 text-lg font-semibold">{formatCurrency(estimatedCostSaved)}</p>
+                    </div>
+                    <div className="rounded-md border bg-background p-3">
+                      <p className="text-muted-foreground">研修完了率</p>
+                      <p className="mt-1 text-lg font-semibold">{trainingRate}%</p>
+                    </div>
+                  </div>
+                  <p className="leading-6 text-muted-foreground">
+                    今月は {monthlyLogs.length}件のAI利用ログから {formatSavedTime(monthlyMinutesSaved)} の削減を確認しました。
+                    平均品質スコアは {monthlyQuality}/5、広告表現チェックは {monthlyCreativeReviews.length}件です。
+                  </p>
+                  {topWorkType ? (
+                    <div className="rounded-md border bg-background p-3">
+                      <p className="font-medium">削減効果が大きい業務</p>
                       <p className="mt-1 text-muted-foreground">
-                        期間を変更するか、承認済み申請から利用ログを作成すると月次集計に反映されます。
+                        {topWorkType[0]} が {formatSavedTime(topWorkType[1])} で最多です。標準テンプレート化の候補として説明できます。
                       </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-md border border-dashed bg-muted/20 p-3">
+                      <p className="font-medium">指定期間の利用ログはありません</p>
+                      <p className="mt-1 text-muted-foreground">承認済み申請から利用ログを作成すると、削減時間とコスト換算が反映されます。</p>
                     </div>
                   )}
                 </CardContent>
               </Card>
+
               <Card className="rounded-md">
                 <CardHeader>
-                  <CardTitle>利用内訳</CardTitle>
+                  <CardTitle>リスク集計</CardTitle>
+                  <CardDescription>監視ではなく、申請・利用ログ・広告表現チェックの記録から集計</CardDescription>
                 </CardHeader>
-                <CardContent className="grid gap-4 md:grid-cols-3">
-                  {[["AIツール別", monthlyToolTotals], ["テンプレート別", monthlyTemplateTotals], ["クライアント別", monthlyClientTotals]].map(([title, rows]) => (
-                    <div key={String(title)}>
-                      <p className="text-sm font-semibold">{String(title)}</p>
-                      <div className="mt-2 space-y-2 text-sm text-muted-foreground">
-                        {(rows as [string, number][]).length > 0 ? (
-                          (rows as [string, number][]).slice(0, 5).map(([label, value]) => (
-                            <div className="flex justify-between gap-2" key={label}>
-                              <span className="truncate">{label}</span>
-                              <span>{value}</span>
-                            </div>
-                          ))
-                        ) : (
-                          <p>該当なし</p>
-                        )}
+                <CardContent className="space-y-3">
+                  {monthlyRiskSummary.map((item) => (
+                    <div className="rounded-md border p-3" key={item.label}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium">{item.label}</p>
+                          <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.note}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="text-lg font-semibold">{item.value}件</span>
+                          <ReportToneBadge label={item.tone === "risk" ? "高" : item.tone === "watch" ? "注意" : "低"} tone={item.tone} />
+                        </div>
                       </div>
                     </div>
                   ))}
                 </CardContent>
               </Card>
-              <Card className="rounded-md lg:col-span-2">
-                <CardHeader>
-                  <CardTitle>今月の改善提案</CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-2 md:grid-cols-2">
-                  {monthlyImprovementSuggestions.map((suggestion) => (
-                    <div className="rounded-md border p-3 text-sm" key={String(suggestion)}>{suggestion}</div>
-                  ))}
-                </CardContent>
-              </Card>
             </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <BreakdownTable
+                title="業務別削減時間"
+                description="広告文案、LP、SNS投稿、バナー、動画台本、媒体審査対応など、業務種別ごとの削減時間"
+                rows={monthlyWorkTypeTotals}
+                valueLabel="削減時間"
+                formatValue={formatSavedTime}
+                emptyTitle="指定期間の利用ログはありません"
+                emptyDescription="期間を変更するか、承認済み申請から利用ログを作成すると月次集計に反映されます。"
+              />
+              <BreakdownTable
+                title="AIツール別利用件数"
+                description="ChatGPT、画像生成、議事録、広告運用支援など、利用ツール別の件数"
+                rows={monthlyToolTotals}
+                valueLabel="利用件数"
+                formatValue={(value) => `${value}件`}
+                emptyTitle="AIツール別の利用ログはありません"
+                emptyDescription="利用ログでAIツールを選択すると、ツール別の活用状況を説明できます。"
+              />
+              <BreakdownTable
+                title="プロンプトテンプレート別利用件数"
+                description="広告文案、LP構成、SNS投稿、月次レポートコメントなど、標準化対象の把握に使います。"
+                rows={monthlyTemplateTotals}
+                valueLabel="利用件数"
+                formatValue={(value) => `${value}件`}
+                emptyTitle="テンプレート利用ログはありません"
+                emptyDescription="利用ログでテンプレートを紐づけると、標準化すべきテンプレートが見えます。"
+              />
+              <BreakdownTable
+                title="クライアント別利用件数"
+                description="クライアント確認、未公開キャンペーン情報、肖像権・著作権の扱いを説明するための集計"
+                rows={monthlyClientTotals}
+                valueLabel="利用件数"
+                formatValue={(value) => `${value}件`}
+                emptyTitle="クライアント別の利用ログはありません"
+                emptyDescription="案件に紐づけた利用ログを作成すると、クライアント別の活用量を確認できます。"
+              />
+            </div>
+
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle>今月の改善提案</CardTitle>
+                <CardDescription>ログ件数、リスク、人間レビュー、研修完了率、業務別削減時間から自動表示</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-2 md:grid-cols-2">
+                {visibleImprovementSuggestions.map((suggestion) => (
+                  <div className="rounded-md border p-3 text-sm" key={String(suggestion)}>
+                    <div className="flex gap-2">
+                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                      <p>{suggestion}</p>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
+            <Card className="rounded-md border-dashed">
+              <CardContent className="p-4 text-sm text-muted-foreground">
+                広告表現チェックのリスク集計は補助的な検出結果です。本機能は法的判断を行うものではありません。最終判断は専門担当者が行ってください。
+              </CardContent>
+            </Card>
           </Panel>
         ) : null}
 

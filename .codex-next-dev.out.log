@@ -1,0 +1,11 @@
+
+> ai-platform@0.1.0 dev
+> next dev
+
+▲ Next.js 16.2.9 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://172.21.112.1:3000
+- Environments: .env
+✓ Ready in 962ms
+
+ GET /login 200 in 681ms (next.js: 249ms, application-code: 432ms)
