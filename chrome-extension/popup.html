@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="styles.css" />
+    <title>AI Enablement Cloud</title>
+  </head>
+  <body>
+    <main class="panel">
+      <header>
+        <p class="eyebrow">AI Enablement Cloud</p>
+        <h1>利用前チェック</h1>
+      </header>
+
+      <section class="notice">
+        <strong>監視はしません。</strong>
+        <span>選択テキストは、あなたが操作した時だけこの拡張内に一時保存されます。</span>
+      </section>
+
+      <div class="actions">
+        <button data-open="#rules">社内ルール</button>
+        <button data-open="#templates">テンプレート</button>
+        <button data-open="#requests">利用申請</button>
+        <button data-open="#logs">利用ログ</button>
+        <button data-open="#creative-reviews">広告表現チェック</button>
+      </div>
+
+      <section class="selected">
+        <div class="section-title">
+          <span>選択テキスト</span>
+          <button id="refreshSelection" class="ghost">取得</button>
+        </div>
+        <textarea id="selection" readonly placeholder="ページ上のテキストを選択して「取得」を押します。"></textarea>
+        <div class="split">
+          <button id="copySelection" class="ghost">コピー</button>
+          <button id="openCreativeReview">広告表現チェックへ</button>
+        </div>
+      </section>
+
+      <section class="reports">
+        <div class="section-title">
+          <span>共有レポートAPI</span>
+          <button id="loadReports" class="ghost">取得</button>
+        </div>
+        <ul id="reports"></ul>
+      </section>
+
+      <footer>
+        <button id="openOptions" class="link">設定</button>
+      </footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

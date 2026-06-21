@@ -9,6 +9,8 @@ import {
 } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 
+import { hashPassword } from "../src/lib/password";
+
 const adapter = new PrismaPg({
   connectionString: process.env.DATABASE_URL,
 });
@@ -18,6 +20,15 @@ const prisma = new PrismaClient({ adapter });
 async function main() {
   await prisma.usageLog.deleteMany();
   await prisma.auditLog.deleteMany();
+  await prisma.notificationDelivery.deleteMany();
+  await prisma.notificationChannel.deleteMany();
+  await prisma.notification.deleteMany();
+  await prisma.reportSnapshot.deleteMany();
+  await prisma.apiKey.deleteMany();
+  await prisma.ssoSetting.deleteMany();
+  await prisma.implementationTask.deleteMany();
+  await prisma.implementationPackage.deleteMany();
+  await prisma.marketplaceAsset.deleteMany();
   await prisma.usageRequest.deleteMany();
   await prisma.trainingCompletion.deleteMany();
   await prisma.trainingCourse.deleteMany();
@@ -29,8 +40,46 @@ async function main() {
   await prisma.roadmapItem.deleteMany();
   await prisma.workflowInventory.deleteMany();
   await prisma.assessment.deleteMany();
+  await prisma.billingEvent.deleteMany();
+  await prisma.organizationSubscription.deleteMany();
+  await prisma.billingPlan.deleteMany();
   await prisma.user.deleteMany();
   await prisma.organization.deleteMany();
+
+  const trialPlan = await prisma.billingPlan.create({
+    data: {
+      code: "trial",
+      name: "トライアル",
+      description: "導入検証向けの無料トライアル",
+      monthlyPrice: 0,
+      externalPriceId: process.env.STRIPE_PRICE_TRIAL || null,
+      seatLimit: 10,
+      featureNotes: "AI活用診断、ルール、申請、ログ、広告表現チェックの基本機能",
+    },
+  });
+
+  await prisma.billingPlan.createMany({
+    data: [
+      {
+        code: "standard",
+        name: "Standard",
+        description: "広告会社の部署単位利用向け",
+        monthlyPrice: 98000,
+        externalPriceId: process.env.STRIPE_PRICE_STANDARD || null,
+        seatLimit: 50,
+        featureNotes: "月次レポート、監査ログ、アプリ内通知、CSV出力",
+      },
+      {
+        code: "enterprise",
+        name: "Enterprise",
+        description: "複数部署・全社展開向け",
+        monthlyPrice: 298000,
+        externalPriceId: process.env.STRIPE_PRICE_ENTERPRISE || null,
+        seatLimit: null,
+        featureNotes: "高度な権限管理、外部通知、SSO、請求書払いを想定",
+      },
+    ],
+  });
 
   const org = await prisma.organization.create({
     data: {
@@ -39,10 +88,36 @@ async function main() {
     },
   });
 
+  await prisma.user.create({
+    data: {
+      email: "owner@example.com",
+      passwordHash: hashPassword("password"),
+      name: "オーナーユーザー",
+      department: "経営企画",
+      role: Role.OWNER,
+      organizationId: org.id,
+    },
+  });
+
+  await prisma.organizationSubscription.create({
+    data: {
+      organizationId: org.id,
+      billingPlanId: trialPlan.id,
+      status: "trialing",
+      seatLimit: 10,
+      currentSeats: 6,
+      trialEndsAt: new Date("2026-07-21"),
+      currentPeriodStart: new Date("2026-06-21"),
+      currentPeriodEnd: new Date("2026-07-21"),
+      nextBillingAmount: 0,
+      notes: "本番ADRの課金管理に向けたトライアル契約データです。外部決済連携は未接続です。",
+    },
+  });
+
   const admin = await prisma.user.create({
     data: {
       email: "admin@example.com",
-      password: "password",
+      passwordHash: hashPassword("password"),
       name: "管理者ユーザー",
       department: "AI推進室",
       role: Role.ADMIN,
@@ -50,15 +125,225 @@ async function main() {
     },
   });
 
+  await prisma.user.create({
+    data: {
+      email: "manager@example.com",
+      passwordHash: hashPassword("password"),
+      name: "マネージャーユーザー",
+      department: "アカウント局",
+      role: Role.MANAGER,
+      organizationId: org.id,
+    },
+  });
+
+  await prisma.user.create({
+    data: {
+      email: "reviewer@example.com",
+      passwordHash: hashPassword("password"),
+      name: "レビューユーザー",
+      department: "法務・審査",
+      role: Role.REVIEWER,
+      organizationId: org.id,
+    },
+  });
+
   const member = await prisma.user.create({
     data: {
       email: "member@example.com",
-      password: "password",
+      passwordHash: hashPassword("password"),
       name: "メンバーユーザー",
       department: "クリエイティブ局",
       role: Role.MEMBER,
       organizationId: org.id,
     },
+  });
+
+  await prisma.user.create({
+    data: {
+      email: "viewer@example.com",
+      passwordHash: hashPassword("password"),
+      name: "ビューワーユーザー",
+      department: "外部パートナー",
+      role: Role.VIEWER,
+      organizationId: org.id,
+    },
+  });
+
+  await prisma.notificationChannel.createMany({
+    data: [
+      {
+        organizationId: org.id,
+        name: "管理者メール通知",
+        channelType: "email",
+        enabled: false,
+        target: "admin@example.com",
+        eventTypes: "usage_request_created,usage_request_reviewed,creative_review_human_review_recommended",
+        notes: "SMTP環境変数を設定すると送信できます。SMTPパスワードを個別管理する場合はsecretRefで参照します。",
+      },
+      {
+        organizationId: org.id,
+        name: "Slack #ai-governance",
+        channelType: "slack",
+        enabled: false,
+        target: "#ai-governance",
+        secretRef: "SLACK_AI_GOVERNANCE_WEBHOOK",
+        eventTypes: "usage_request_created,creative_review_human_review_recommended",
+        notes: "Webhook URLは環境変数やシークレット管理に置く想定です。",
+      },
+      {
+        organizationId: org.id,
+        name: "Chatwork AI運用ルーム",
+        channelType: "chatwork",
+        enabled: false,
+        target: "room:example",
+        secretRef: "CHATWORK_AI_ROOM_TOKEN",
+        eventTypes: "usage_request_created,usage_request_reviewed",
+        notes: "Chatwork API連携は本番拡張です。",
+      },
+      {
+        organizationId: org.id,
+        name: "Teams AI導入運用",
+        channelType: "teams",
+        enabled: false,
+        target: "channel:example",
+        secretRef: "TEAMS_AI_ENABLEMENT_WEBHOOK",
+        eventTypes: "creative_review_human_review_recommended,creative_review_status_updated",
+        notes: "Teams Webhook連携は本番拡張です。",
+      },
+    ],
+  });
+
+  await prisma.ssoSetting.createMany({
+    data: [
+      {
+        organizationId: org.id,
+        providerType: "oidc",
+        name: "OIDC / Google Workspace",
+        enabled: false,
+        enforced: false,
+        domain: "example.com",
+        issuer: "https://accounts.google.com",
+        ssoUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+        clientId: "GOOGLE_WORKSPACE_CLIENT_ID",
+        secretRef: "GOOGLE_WORKSPACE_CLIENT_SECRET",
+        allowedRoles: "MEMBER",
+        notes: "本番拡張用のOIDC設定。クライアントシークレットはsecretRefで参照します。",
+      },
+      {
+        organizationId: org.id,
+        providerType: "saml",
+        name: "SAML / Entra ID",
+        enabled: false,
+        enforced: false,
+        domain: "example.com",
+        issuer: "https://login.microsoftonline.com/example/saml2",
+        ssoUrl: "https://login.microsoftonline.com/example/saml2",
+        certificateRef: "ENTRA_ID_SAML_CERT",
+        allowedRoles: "MEMBER",
+        notes: "本番拡張用のSAML設定。証明書はcertificateRefで参照します。",
+      },
+    ],
+  });
+
+  const implementationPackage = await prisma.implementationPackage.create({
+    data: {
+      organizationId: org.id,
+      title: "広告会社向けAI導入支援パッケージ",
+      status: "in_progress",
+      startDate: new Date("2026-06-21"),
+      endDate: new Date("2026-07-21"),
+      consultantName: "AI導入コンサルタント",
+      notes:
+        "初期診断、社内ルール整備、研修、テンプレート展開、月次レビューをまとめた導入支援パッケージです。",
+    },
+  });
+
+  await prisma.implementationTask.createMany({
+    data: [
+      {
+        organizationId: org.id,
+        implementationPackageId: implementationPackage.id,
+        title: "AI活用診断レポートのレビュー",
+        description:
+          "診断結果をもとに、広告文案、LP、SNS、動画台本などの業務別課題と優先施策を整理します。",
+        assigneeId: admin.id,
+        dueDate: new Date("2026-06-28"),
+        status: "todo",
+      },
+      {
+        organizationId: org.id,
+        implementationPackageId: implementationPackage.id,
+        title: "社内AI利用ルールとクライアント確認フローの整備",
+        description:
+          "未公開キャンペーン情報、薬機法、景表法、著作権、肖像権、媒体審査に関する確認フローを整理します。",
+        assigneeId: admin.id,
+        dueDate: new Date("2026-07-05"),
+        status: "in_progress",
+      },
+      {
+        organizationId: org.id,
+        implementationPackageId: implementationPackage.id,
+        title: "研修とテンプレート展開の定着確認",
+        description:
+          "社員研修の完了状況と、業務別プロンプトテンプレートの利用ログを確認して月次レビューにつなげます。",
+        assigneeId: member.id,
+        dueDate: new Date("2026-07-21"),
+        status: "todo",
+      },
+    ],
+  });
+
+  await prisma.marketplaceAsset.createMany({
+    data: [
+      {
+        organizationId: org.id,
+        assetType: "prompt_template",
+        title: "LPファーストビュー改善テンプレート",
+        category: "LP改善",
+        targetIndustry: "広告会社",
+        summary: "CVR改善提案用に、訴求軸、根拠、CTA、注意表現を整理するプロンプトテンプレートです。",
+        content:
+          "あなたは広告会社のLP改善担当です。以下の条件をもとに、ファーストビュー改善案を3案作成してください。薬機法、景表法、媒体審査、クライアント確認が必要な表現は断定せず、確認推奨として示してください。",
+        usageGuide:
+          "クライアント未公開情報や個人情報は入力しないでください。出力は人間レビュー後に利用します。",
+        tags: "LP,CVR,広告文案,媒体審査",
+        priceTier: "included",
+        status: "published",
+        createdById: admin.id,
+      },
+      {
+        organizationId: org.id,
+        assetType: "policy_rule",
+        title: "クライアント提出前AI生成物レビュー規程",
+        category: "クライアント確認",
+        targetIndustry: "広告会社",
+        summary:
+          "AI生成物をクライアントへ提出する前に、人間レビュー、権利確認、表現リスク確認を必須化するルールです。",
+        content:
+          "AI生成物をクライアント提出物、媒体入稿物、LP、SNS投稿、動画台本に利用する場合は、提出前に担当者が事実確認、薬機法・景表法、著作権、肖像権、媒体審査、クライアントNG表現を確認する。",
+        usageGuide: "社内AI利用ルールへ展開し、申請チェックリストや研修にも反映してください。",
+        tags: "ルール,クライアント確認,著作権,景表法",
+        priceTier: "included",
+        status: "published",
+        createdById: admin.id,
+      },
+      {
+        organizationId: org.id,
+        assetType: "training_course",
+        title: "広告表現とAI安全利用の基礎研修",
+        category: "社員研修",
+        targetIndustry: "広告会社",
+        summary:
+          "広告制作・運用担当者向けに、生成AI利用時の入力禁止情報と広告表現リスクを学ぶ研修です。",
+        content:
+          "生成AIに入力してよい情報、入力してはいけない情報、未公開キャンペーン情報の扱い、薬機法・景表法、著作権、肖像権、媒体審査リスク、AI生成物の人間レビューを確認する。",
+        usageGuide: "member/reviewer向けの必須研修として展開し、完了率を月次レポートで確認してください。",
+        tags: "研修,広告表現,薬機法,景表法,AI安全利用",
+        priceTier: "included",
+        status: "published",
+        createdById: admin.id,
+      },
+    ],
   });
 
   await prisma.assessment.createMany({

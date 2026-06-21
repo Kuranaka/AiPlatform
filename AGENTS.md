@@ -10,25 +10,38 @@
 - shadcn/ui 相当のローカルUIコンポーネント
 - Prisma 7
 - PostgreSQL
-- 認証はローカルDBのメール/パスワード簡易認証
+- 認証はローカルDBのメール/パスワード簡易認証。パスワードは `passwordHash` にscryptハッシュとして保存し、平文保存しない。セッションCookieは `AUTH_SESSION_SECRET` または `SESSION_SECRET` でHMAC署名し、本番環境では `AUTH_SESSION_SECRET` を必須にし、Cookieには `Secure` を付ける。
 
 ## 重要なドメイン方針
 
 - 広告会社向けの文脈を常に維持すること。
 - UI文言や初期データでは、広告文案、LP、SNS投稿、バナー、動画台本、媒体審査、薬機法、景表法、クライアント確認、著作権、肖像権、未公開キャンペーン情報を自然に反映すること。
 - このSaaSはDLPや監視ツールではない。プロンプト本文の実監視、ブラウザ拡張、AI API連携、Slack連携、SSO、決済、メール通知、PDF出力はMVP範囲外。
+- 通知はアプリ内通知と外部通知キューを実装済み。メールはSMTP環境変数で送信し、Slack、Chatwork、Teams、Webhookは `secretRef` に対応する環境変数URLへPOSTする送信ジョブを実装済み。`NOTIFICATION_DISPATCH_SECRET` を設定すると、cron/ジョブから `POST /api/notifications/dispatch` をBearerまたは `x-notification-dispatch-secret` で実行できる。
+- 外部通知チャネル設定と送信予定ログは実装済み。Webhook URLやAPIトークンはDBへ直接保存せず、`secretRef` に環境変数名やシークレット名だけを保存すること。送信失敗時は `NotificationDelivery.errorMessage` に理由を残すこと。
+- 契約/プラン管理は、社内管理、Stripe Checkout、Customer Portal、外部決済Webhook受信ログまで実装済み。`STRIPE_SECRET_KEY` と `STRIPE_PRICE_<PLAN_CODE>` または `BillingPlan.externalPriceId` でCheckoutへ遷移し、`externalCustomerId` があればCustomer Portalへ遷移できる。Stripe Webhookは `STRIPE_WEBHOOK_SECRET` で `Stripe-Signature` を検証してから契約情報へ反映する。内部連携や手動テスト用に `BILLING_WEBHOOK_SECRET` と `x-billing-webhook-secret` も利用できる。Webhookは処理対象イベントを限定し、受信ログへ保存するStripe payloadは契約反映に必要な最小項目へ正規化すること。
+- SSO設定と外部APIキー管理は実装済み。OIDC SSOは `/api/auth/oidc/start` と `/api/auth/oidc/callback` でログインでき、対象ドメインの既存ユーザー照合またはユーザー作成を行う。OIDCはPKCE S256を使い、callbackではDiscoveryの `jwks_uri` からIDトークン署名を検証し、issuer、audience、exp/nbf、nonce、未検証メールを確認する。SAML認証フローは未接続。シークレット本文はDBへ保存せず、SSOは `secretRef` / `certificateRef`、APIキーは `keyPrefix` と `keyHash` のみを保存すること。外部APIキー本文は `/api/api-keys/create` の作成完了画面で一度だけ表示し、監査ログやDBに本文を残さないこと。APIキー作成完了HTMLはinline scriptなしのCSP付き画面にすること。外部APIは `read:reports` スコープで共有レポート取得のみ実装済み。
+- 導入支援パッケージ管理は本番ADRのConsulting-enabled SaaS方針に合わせた土台として実装済み。`ImplementationPackage` と `ImplementationTask` は必ず `organizationId` で分離し、タスク担当者を設定する場合は同一組織の `User` か検証すること。
+- テンプレート資産マーケットプレイスは本番ADRのTemplate as Asset方針に合わせた組織内資産カタログとして実装済み。`MarketplaceAsset` は `organizationId` で分離し、外部販売・決済・組織横断配布は未接続として扱うこと。展開処理ではプロンプトテンプレート、社内ルール、研修、ロードマップの既存モデルへコピーし、元資産を破壊しないこと。
+- 月次AI活用レポート共有は `ReportSnapshot` に作成時点の集計JSONを保存し、`shareToken` 付きの `/reports/[token]` でログイン不要閲覧し、`/reports/[token]/pdf` でPDF出力できる土台として実装済み。任意のアクセスコードを `accessCodeHash` として保存でき、コード付きレポートは `/reports/[token]/access` で照合後、短命httpOnly Cookieで公開ページ/PDFの閲覧を許可する。アクセスコードをURLクエリに載せないこと。共有URLとPDFはクライアント名などを含み得るため、作成導線はowner/admin限定にし、削除で失効できるようにすること。メール送信は未接続。
+- Chrome拡張ヘルパーは `chrome-extension/` に実装済み。これは監視/DLP/Shadow AI検知ではなく、社内ルール、テンプレート、利用申請、利用ログ、広告表現チェックへの導線と、ユーザー操作時だけの選択テキスト一時保存に限定すること。ページ本文やプロンプト本文の常時収集、自動送信、ブラウザ履歴収集は実装しない。
+- 全ルートには `next.config.ts` の `headers()` で `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` を付与する。CSPを追加する場合は、既存のAPIキー作成完了HTMLなどinline scriptを使う画面への影響を確認してから行うこと。
 - AI活用診断と広告表現チェックはAI APIを使わず、ルールベースで実装すること。
 - 広告表現チェックでは法的判断として断定しないこと。「違反です」ではなく「リスクの可能性があります」「確認を推奨します」という補助的な表現にすること。
 - 広告表現チェック画面には必ず注意書きを表示すること: 「本機能は法的判断を行うものではありません。最終判断は専門担当者が行ってください。」
 
 ## 権限とデータ分離
 
-- ユーザー種別は `ADMIN` と `MEMBER`。
-- admin は全機能を利用可能。
-- member は自分の申請、利用ログ、広告表現チェックを作成・閲覧できる。ルール、ツール、テンプレート、研修は閲覧中心。
+- ユーザー種別は本番ADRに合わせて `OWNER`, `ADMIN`, `MANAGER`, `REVIEWER`, `MEMBER`, `VIEWER`。
+- `OWNER` / `ADMIN` は組織設定、マスタCRUD、CSV出力、監査ログ閲覧を利用可能。
+- `MANAGER` は組織内の申請・ログ・広告表現チェックと月次レポートを閲覧し、レビュー系操作も行える。
+- `REVIEWER` は申請承認/却下と広告表現チェックのレビューを行える。
+- `MEMBER` は自分の申請、利用ログ、広告表現チェックを作成・閲覧できる。ルール、ツール、テンプレート、研修は閲覧中心。
+- `VIEWER` は組織内の公開情報閲覧中心で、作成・編集・削除・レビュー・CSV出力は行わない。
 - すべての主要データは `organizationId` で分離すること。
 - find/update/delete/create のサーバーアクションでは、必ず `requireUser()` で現在ユーザーを取得し、`organizationId` を検証すること。
-- admin 限定操作では `assertAdmin(user.role)` を使うこと。
+- 組織マスタ管理では `assertAdmin(user.role)` を使うこと。この関数は `OWNER` / `ADMIN` を許可する。
+- 申請承認や広告表現チェックのレビューでは `assertCanReview(user.role)` を使うこと。
 - member が他ユーザーの申請、ログ、広告表現チェックを編集・削除できないようにすること。
 
 ## 主要機能
@@ -48,6 +61,15 @@
 - 社員研修/完了管理
 - AI利用申請
 - adminによる承認/却下
+- アプリ内通知
+- 外部通知チャネル設定と送信予定ログ
+- 契約/プラン管理
+- SSO設定 / 外部APIキー管理
+- 導入支援パッケージ管理
+- テンプレート資産マーケットプレイス
+- 月次AI活用レポート共有URL
+- 外部APIキー認証付き共有レポートAPI
+- Chrome拡張ヘルパー
 - 承認済み申請から利用ログ作成
 - AI利用ログ
 - 削減時間を含む効果測定ダッシュボード
@@ -111,7 +133,7 @@ npm run prisma:generate
 npm run db:seed
 ```
 
-PowerShellで詰まる場合:
+Codexがこの環境で実行する場合は、PowerShell起因の実行ポリシーや環境変数問題を避けるため、原則として `cmd.exe` 上で `npm.cmd` を使う。PowerShellで詰まる場合も同じコマンドに切り替える。
 
 ```powershell
 npm.cmd run dev
@@ -228,14 +250,14 @@ seed上の表示名は以下。
 - メイン画面は [src/app/page.tsx](src/app/page.tsx) にセクション単位で実装されている。
 - 認証、現在ユーザー取得、ロール検証は [src/lib/auth.ts](src/lib/auth.ts) を使うこと。
 - Prisma Client は [src/lib/prisma.ts](src/lib/prisma.ts) を使うこと。各ファイルで新規にPrismaClientを作らないこと。
-- CSV出力は [src/app/api/export/[type]/route.ts](src/app/api/export/[type]/route.ts) の既存パターンに合わせること。
+- CSV出力は [src/app/api/export/[type]/route.ts](src/app/api/export/[type]/route.ts) の既存パターンに合わせること。CSV出力はadmin限定で、監査ログにIP/User-Agentを含めて記録する。
 - DB接続確認は [src/app/api/health/db/route.ts](src/app/api/health/db/route.ts) を使うこと。
 - UIは既存のB2B SaaS管理画面のトーンに合わせること。
 - 過度な装飾、ランディングページ風ヒーロー、説明過多なオンボーディング文言は避けること。
 - 入力、一覧、詳細、編集、削除、admin/member表示差分を同一セクション内で完結させる既存パターンを優先すること。
 - 既存の `Panel`, `Field`, `TextInput`, `TextArea`, `Select`, `DeleteButton`, `StatusBadge` を再利用すること。
 - 新しいステータスやリスク表示が既存 `StatusBadge` と意味的に合わない場合は、専用Badge関数を追加すること。
-- CRUD追加時は必要に応じて監査ログ `writeAuditLog` を残すこと。
+- CRUD追加時は必要に応じて監査ログ `writeAuditLog` を残すこと。主要な更新・削除操作では `beforeData` / `afterData` に変更前後のスナップショットを保存すること。
 - CSVは既存の `/api/export/[type]` パターンに合わせること。
 - 画面文言は原則日本語で統一すること。ロールや内部ステータスなどシステム値だけ英字を許容する。
 - 新機能を追加する場合は、一覧、作成、詳細、編集またはレビュー、削除、権限差分、空状態をセットで考えること。
@@ -270,7 +292,8 @@ seed上の表示名は以下。
 - `next build` 後に `next-env.d.ts` が `.next/dev/types` から `.next/types` へ変わることがある。これは生成副作用なので、必要なければ戻す。
 - Docker Desktopが起動していないとPostgreSQLに接続できない。
 - `npm run db:seed` は既存データを削除して初期データを入れ直すため、ユーザーのデータがある場合は事前確認すること。
-- PowerShellでは `npm` が実行ポリシーで止まることがある。その場合は `npm.cmd` を使う。
+- CodexからNode/npm/Next/ESLintを実行する場合は、まず `cmd.exe` + `npm.cmd` を使う。PowerShellは `Invoke-WebRequest` や `netstat` などWindows確認コマンドが必要な場面に寄せる。
+- PowerShellでは `npm` が実行ポリシーで止まることがある。その場合は `cmd.exe` 上で `npm.cmd` を使う。
 - PowerShellの環境変数に `Path` と `PATH` が重複していると `Start-Process` が失敗することがある。
 - Prismaのテーブル名は現状モデル名由来のPascalCase。SQL上の名前を勝手にsnake_caseへ変更しない。
 - 広告表現チェックの `status` や `overallRiskLevel` は現状Stringで管理している。enum化する場合は既存データとUI表示を同時に調整する。

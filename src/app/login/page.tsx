@@ -9,13 +9,19 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { prisma } from "@/lib/prisma";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ error?: string }>;
+  searchParams?: Promise<{ error?: string; ssoError?: string }>;
 }) {
   const params = await searchParams;
+  const ssoSettings = await prisma.ssoSetting.findMany({
+    where: { enabled: true, providerType: "oidc" },
+    orderBy: [{ domain: "asc" }, { name: "asc" }],
+    select: { id: true, name: true, domain: true },
+  });
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4 py-8">
@@ -63,15 +69,37 @@ export default async function LoginPage({
                 メールアドレスまたはパスワードが違います。
               </p>
             ) : null}
+            {params?.ssoError ? (
+              <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                SSOログインに失敗しました。設定、ドメイン、または認証プロバイダの状態を確認してください。
+              </p>
+            ) : null}
             <Button className="w-full" type="submit">
               <ShieldCheck className="size-4" aria-hidden="true" />
               ログイン
             </Button>
           </form>
-          <div className="mt-5 rounded-md border bg-muted/50 p-3 text-sm text-muted-foreground">
-            admin@example.com / password（管理者ユーザー）
-            <br />
-            member@example.com / password（メンバーユーザー）
+          {ssoSettings.length > 0 ? (
+            <div className="mt-5 space-y-2 border-t pt-5">
+              <p className="text-sm font-medium">SSOでログイン</p>
+              <div className="grid gap-2">
+                {ssoSettings.map((setting) => (
+                  <Button asChild key={setting.id} variant="outline">
+                    <a href={`/api/auth/oidc/start?settingId=${setting.id}`}>
+                      {setting.name} / {setting.domain}
+                    </a>
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className="mt-5 space-y-1 rounded-md border bg-muted/50 p-3 text-sm text-muted-foreground">
+            <p>owner@example.com / password（owner）</p>
+            <p>admin@example.com / password（admin）</p>
+            <p>manager@example.com / password（manager）</p>
+            <p>reviewer@example.com / password（reviewer）</p>
+            <p>member@example.com / password（member）</p>
+            <p>viewer@example.com / password（viewer）</p>
           </div>
         </CardContent>
       </Card>

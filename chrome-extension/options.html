@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="styles.css" />
+    <title>AI Enablement Cloud Helper 設定</title>
+  </head>
+  <body>
+    <main class="panel options">
+      <header>
+        <p class="eyebrow">設定</p>
+        <h1>接続先</h1>
+      </header>
+      <label>
+        アプリURL
+        <input id="appUrl" type="url" placeholder="http://localhost:3000" />
+      </label>
+      <label>
+        外部APIキー
+        <input id="apiKey" type="password" placeholder="aip_..." />
+        <span class="hint">共有レポートAPIを使う場合だけ保存します。キーはこの端末のChromeローカルストレージに保存されます。</span>
+      </label>
+      <button id="save">保存</button>
+      <p id="status" class="status"></p>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

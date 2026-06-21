@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "AI Enablement Cloud Helper",
+  "description": "広告会社向けAI利用ルール、テンプレート、利用ログへの導線を提供する補助拡張です。",
+  "version": "0.1.0",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AI Enablement Cloud"
+  },
+  "options_page": "options.html",
+  "permissions": ["activeTab", "contextMenus", "storage", "scripting"],
+  "host_permissions": [],
+  "optional_host_permissions": ["http://localhost:3000/*", "https://*/*"],
+  "background": {
+    "service_worker": "service-worker.js"
+  }
+}

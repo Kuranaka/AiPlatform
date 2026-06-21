@@ -7,8 +7,12 @@ datasource db {
 }
 
 enum Role {
+  OWNER
   ADMIN
+  MANAGER
+  REVIEWER
   MEMBER
+  VIEWER
 }
 
 enum RequestStatus {
@@ -55,12 +59,23 @@ model Organization {
   usageLogs           UsageLog[]
   auditLogs           AuditLog[]
   creativeReviews     CreativeReview[]
+  notifications       Notification[]
+  subscription        OrganizationSubscription?
+  billingEvents       BillingEvent[]
+  notificationChannels NotificationChannel[]
+  notificationDeliveries NotificationDelivery[]
+  ssoSettings         SsoSetting[]
+  apiKeys             ApiKey[]
+  implementationPackages ImplementationPackage[]
+  implementationTasks ImplementationTask[]
+  marketplaceAssets  MarketplaceAsset[]
+  reportSnapshots    ReportSnapshot[]
 }
 
 model User {
   id                      String               @id @default(cuid())
   email                   String               @unique
-  password                String
+  passwordHash            String
   name                    String
   department              String
   role                    Role                 @default(MEMBER)
@@ -77,6 +92,200 @@ model User {
   auditLogs               AuditLog[]
   creativeReviews         CreativeReview[]     @relation("CreativeReviewAuthor")
   reviewedCreativeReviews CreativeReview[]     @relation("CreativeReviewReviewer")
+  notifications           Notification[]
+  createdApiKeys          ApiKey[]
+  assignedImplementationTasks ImplementationTask[]
+  createdMarketplaceAssets MarketplaceAsset[]
+  createdReportSnapshots ReportSnapshot[]
+}
+
+model BillingPlan {
+  id            String                     @id @default(cuid())
+  code          String                     @unique
+  name          String
+  description   String
+  monthlyPrice  Int
+  externalPriceId String?
+  seatLimit     Int?
+  featureNotes  String
+  isActive      Boolean                    @default(true)
+  createdAt     DateTime                   @default(now())
+  updatedAt     DateTime                   @updatedAt
+  subscriptions OrganizationSubscription[]
+}
+
+model OrganizationSubscription {
+  id                   String       @id @default(cuid())
+  organizationId       String       @unique
+  billingPlanId        String
+  status               String       @default("trialing")
+  seatLimit            Int
+  currentSeats         Int          @default(0)
+  trialEndsAt          DateTime?
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  nextBillingAmount    Int          @default(0)
+  externalCustomerId   String?
+  externalSubscriptionId String?
+  notes                String       @default("")
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  billingPlan          BillingPlan  @relation(fields: [billingPlanId], references: [id], onDelete: Restrict)
+
+  @@index([billingPlanId, status])
+}
+
+model BillingEvent {
+  id                     String       @id @default(cuid())
+  organizationId         String
+  provider               String       @default("stripe")
+  externalEventId        String
+  eventType              String
+  externalCustomerId     String?
+  externalSubscriptionId String?
+  status                 String       @default("received")
+  amount                 Int?
+  currency               String       @default("JPY")
+  payload                Json
+  errorMessage           String?
+  processedAt            DateTime?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalEventId])
+  @@index([organizationId, provider, createdAt])
+  @@index([organizationId, externalCustomerId])
+  @@index([organizationId, externalSubscriptionId])
+}
+
+model SsoSetting {
+  id             String       @id @default(cuid())
+  organizationId String
+  providerType   String
+  name           String
+  enabled        Boolean      @default(false)
+  enforced       Boolean      @default(false)
+  domain         String
+  issuer         String?
+  ssoUrl         String?
+  clientId       String?
+  secretRef      String?
+  certificateRef String?
+  allowedRoles   String       @default("MEMBER")
+  notes          String       @default("")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, providerType, enabled])
+}
+
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  keyPrefix      String
+  keyHash        String
+  scopes         String       @default("read:reports")
+  status         String       @default("active")
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, keyPrefix])
+  @@index([organizationId, status])
+}
+
+model ImplementationPackage {
+  id             String               @id @default(cuid())
+  organizationId String
+  title          String
+  status         String               @default("proposed")
+  startDate      DateTime?
+  endDate        DateTime?
+  consultantName String
+  notes          String               @default("")
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tasks          ImplementationTask[]
+
+  @@index([organizationId, status, startDate])
+}
+
+model ImplementationTask {
+  id                      String                 @id @default(cuid())
+  organizationId          String
+  implementationPackageId String
+  title                   String
+  description             String                 @default("")
+  assigneeId              String?
+  dueDate                 DateTime?
+  status                  String                 @default("todo")
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+  organization            Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  implementationPackage   ImplementationPackage  @relation(fields: [implementationPackageId], references: [id], onDelete: Cascade)
+  assignee                User?                  @relation(fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, dueDate])
+  @@index([implementationPackageId, status])
+}
+
+model MarketplaceAsset {
+  id             String       @id @default(cuid())
+  organizationId String
+  assetType      String
+  title          String
+  category       String
+  targetIndustry String       @default("広告会社")
+  summary        String
+  content        String
+  usageGuide     String       @default("")
+  tags           String       @default("")
+  priceTier      String       @default("included")
+  status         String       @default("draft")
+  sourceType     String?
+  sourceId       String?
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, assetType, status])
+  @@index([organizationId, category])
+}
+
+model ReportSnapshot {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  periodStart    DateTime
+  periodEnd      DateTime
+  hourlyRate     Int          @default(3000)
+  summary        String
+  metrics        Json
+  breakdowns     Json
+  suggestions    Json
+  shareToken     String       @unique
+  accessCodeHash String?
+  status         String       @default("published")
+  expiresAt      DateTime?
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, periodStart, periodEnd])
+  @@index([organizationId, status, createdAt])
 }
 
 model Assessment {
@@ -295,9 +504,71 @@ model AuditLog {
   resourceType   String
   resourceId     String?
   detail         String
+  beforeData     Json?
+  afterData      Json?
+  ipAddress      String?
+  userAgent      String?
   createdAt      DateTime     @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String?
+  type           String
+  title          String
+  body           String
+  status         String       @default("unread")
+  actionHref     String?
+  readAt         DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries     NotificationDelivery[]
+
+  @@index([organizationId, userId, status, createdAt])
+}
+
+model NotificationChannel {
+  id             String                 @id @default(cuid())
+  organizationId String
+  name           String
+  channelType    String
+  enabled        Boolean                @default(false)
+  target         String
+  secretRef      String?
+  eventTypes     String                 @default("all")
+  notes          String                 @default("")
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deliveries     NotificationDelivery[]
+
+  @@index([organizationId, channelType, enabled])
+}
+
+model NotificationDelivery {
+  id                    String               @id @default(cuid())
+  organizationId        String
+  notificationId        String?
+  notificationChannelId String
+  channelType           String
+  status                String               @default("queued")
+  payload               Json?
+  errorMessage          String?
+  queuedAt              DateTime             @default(now())
+  deliveredAt           DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  organization          Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  notification          Notification?        @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+  notificationChannel   NotificationChannel  @relation(fields: [notificationChannelId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status, createdAt])
+  @@index([notificationChannelId, status])
 }
 
 model CreativeReview {

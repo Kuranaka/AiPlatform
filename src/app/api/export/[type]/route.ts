@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCurrentUser } from "@/lib/auth";
+import { assertCanExport, getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 function csvEscape(value: unknown) {
@@ -21,7 +21,13 @@ function csvResponse(filename: string, csv: string) {
   });
 }
 
-async function recordCsvExport(user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>, type: string) {
+async function recordCsvExport(
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,
+  type: string,
+  request: Request,
+) {
+  const forwardedFor = request.headers.get("x-forwarded-for");
+
   await prisma.auditLog.create({
     data: {
       organizationId: user.organizationId,
@@ -30,12 +36,15 @@ async function recordCsvExport(user: NonNullable<Awaited<ReturnType<typeof getCu
       resourceType: "csv_export",
       resourceId: type,
       detail: `${type} CSVを出力しました。`,
+      afterData: { type },
+      ipAddress: forwardedFor?.split(",")[0]?.trim() || request.headers.get("x-real-ip"),
+      userAgent: request.headers.get("user-agent"),
     },
   });
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ type: string }> },
 ) {
   const user = await getCurrentUser();
@@ -44,17 +53,22 @@ export async function GET(
     return NextResponse.json({ ok: false, message: "Unauthorized" }, { status: 401 });
   }
 
+  try {
+    assertCanExport(user.role);
+  } catch {
+    return NextResponse.json({ ok: false, message: "Forbidden" }, { status: 403 });
+  }
+
   const { type } = await params;
   const orgWhere = { organizationId: user.organizationId };
-  const ownWhere = user.role === "ADMIN" ? orgWhere : { ...orgWhere, userId: user.id };
 
   if (type === "usage-logs") {
     const logs = await prisma.usageLog.findMany({
-      where: ownWhere,
+      where: orgWhere,
       include: { user: true, tool: true, project: true, template: true, request: true },
       orderBy: { createdAt: "desc" },
     });
-    await recordCsvExport(user, type);
+    await recordCsvExport(user, type, request);
     return csvResponse(
       "usage-logs.csv",
       toCsv(
@@ -90,11 +104,11 @@ export async function GET(
 
   if (type === "usage-requests") {
     const requests = await prisma.usageRequest.findMany({
-      where: user.role === "ADMIN" ? orgWhere : { ...orgWhere, applicantId: user.id },
+      where: orgWhere,
       include: { applicant: true, reviewedBy: true, tool: true, project: true },
       orderBy: { createdAt: "desc" },
     });
-    await recordCsvExport(user, type);
+    await recordCsvExport(user, type, request);
     return csvResponse(
       "usage-requests.csv",
       toCsv(
@@ -134,7 +148,7 @@ export async function GET(
 
   if (type === "effectiveness") {
     const logs = await prisma.usageLog.findMany({
-      where: ownWhere,
+      where: orgWhere,
       include: { project: true, tool: true },
     });
     const grouped = new Map<string, { minutes: number; count: number; quality: number }>();
@@ -148,7 +162,7 @@ export async function GET(
       grouped.set(key, current);
     }
 
-    await recordCsvExport(user, type);
+    await recordCsvExport(user, type, request);
     return csvResponse(
       "effectiveness.csv",
       toCsv(

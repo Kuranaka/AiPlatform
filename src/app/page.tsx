@@ -3,21 +3,25 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  Bell,
   Bot,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
+  CreditCard,
   Download,
   FileText,
   GanttChartSquare,
   GraduationCap,
   History,
+  KeyRound,
   Layers3,
   Library,
   ListChecks,
   LogOut,
   Plus,
   SearchCheck,
+  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -28,10 +32,16 @@ import {
   createAssessment,
   createClient,
   createCreativeReview,
+  createImplementationPackage,
+  createImplementationTask,
+  createMarketplaceAsset,
+  createMonthlyReportSnapshot,
+  createNotificationChannel,
   createPolicyRule,
   createProject,
   createRoadmapFromAssessment,
   createRoadmapItem,
+  createSsoSetting,
   createTemplate,
   createTool,
   createTraining,
@@ -39,13 +49,23 @@ import {
   createUsageRequest,
   createWorkflow,
   deleteEntity,
+  dispatchNotificationDeliveries,
   logout,
+  installMarketplaceAsset,
+  markNotificationRead,
   reviewUsageRequest,
+  updateApiKey,
+  updateNotificationChannel,
+  updateOrganizationSubscription,
   updateCreativeReviewStatus,
+  updateImplementationPackage,
+  updateImplementationTask,
+  updateMarketplaceAsset,
   updateClient,
   updatePolicyRule,
   updateProject,
   updateRoadmapItem,
+  updateSsoSetting,
   updateTemplate,
   updateTool,
   updateTraining,
@@ -62,7 +82,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { requireUser } from "@/lib/auth";
+import {
+  canManageOrganization,
+  canReviewSubmissions,
+  canViewAuditLogs,
+  canViewOrganizationReports,
+  requireUser,
+} from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -108,6 +134,7 @@ function TextInput({
   type = "text",
   min,
   max,
+  step,
   placeholder,
 }: {
   name: string;
@@ -116,6 +143,7 @@ function TextInput({
   type?: string;
   min?: number;
   max?: number;
+  step?: number;
   placeholder?: string;
 }) {
   return (
@@ -127,6 +155,7 @@ function TextInput({
       name={name}
       placeholder={placeholder}
       required={required}
+      step={step}
       type={type}
     />
   );
@@ -229,7 +258,11 @@ function StatusBadge({ value }: { value: string }) {
         : "";
   const labelMap: Record<string, string> = {
     ADMIN: "admin",
+    OWNER: "owner",
+    MANAGER: "manager",
+    REVIEWER: "reviewer",
     MEMBER: "member",
+    VIEWER: "viewer",
     PENDING: "承認待ち",
     APPROVED: "承認済み",
     REJECTED: "却下",
@@ -288,12 +321,165 @@ function creativeStatusLabel(value: string) {
   return labelMap[value] ?? value;
 }
 
+function subscriptionStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    trialing: "トライアル",
+    active: "有効",
+    past_due: "支払い確認中",
+    paused: "一時停止",
+    canceled: "解約",
+    unpaid: "未払い",
+    incomplete: "未完了",
+    incomplete_expired: "未完了期限切れ",
+  };
+  return labelMap[value] ?? value;
+}
+
+function subscriptionStatusClass(value: string) {
+  if (value === "active") return "border-green-200 bg-green-50 text-green-800";
+  if (value === "trialing") return "border-blue-200 bg-blue-50 text-blue-800";
+  if (value === "past_due") return "border-yellow-300 bg-yellow-100 text-yellow-900";
+  if (value === "unpaid" || value === "incomplete" || value === "incomplete_expired") return "border-yellow-300 bg-yellow-100 text-yellow-900";
+  if (value === "paused" || value === "canceled") return "border-transparent bg-red-600 text-white";
+  return "";
+}
+
+function billingEventStatusClass(value: string) {
+  if (value === "processed") return "border-green-200 bg-green-50 text-green-800";
+  if (value === "failed") return "border-transparent bg-red-600 text-white";
+  if (value === "received") return "border-blue-200 bg-blue-50 text-blue-800";
+  return "";
+}
+
+function notificationChannelTypeLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    email: "メール",
+    slack: "Slack",
+    chatwork: "Chatwork",
+    teams: "Teams",
+    webhook: "Webhook",
+  };
+  return labelMap[value] ?? value;
+}
+
+function notificationDeliveryStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    queued: "送信待ち",
+    sent: "送信済み",
+    failed: "失敗",
+    skipped: "スキップ",
+  };
+  return labelMap[value] ?? value;
+}
+
+function ssoProviderTypeLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    oidc: "OIDC",
+    saml: "SAML",
+  };
+  return labelMap[value] ?? value;
+}
+
+function apiKeyStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    active: "有効",
+    disabled: "無効",
+    expired: "期限切れ",
+  };
+  return labelMap[value] ?? value;
+}
+
+function implementationPackageStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    proposed: "提案中",
+    in_progress: "進行中",
+    completed: "完了",
+  };
+  return labelMap[value] ?? value;
+}
+
+function implementationTaskStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    todo: "未着手",
+    in_progress: "進行中",
+    done: "完了",
+    blocked: "保留",
+  };
+  return labelMap[value] ?? value;
+}
+
+function implementationStatusClass(value: string) {
+  if (value === "completed" || value === "done") return "border-green-200 bg-green-50 text-green-800";
+  if (value === "in_progress") return "border-blue-200 bg-blue-50 text-blue-800";
+  if (value === "blocked") return "border-yellow-300 bg-yellow-100 text-yellow-900";
+  return "";
+}
+
+function marketplaceAssetTypeLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    prompt_template: "プロンプト",
+    policy_rule: "社内ルール",
+    training_course: "研修",
+    roadmap_item: "ロードマップ",
+    checklist: "チェックリスト",
+  };
+  return labelMap[value] ?? value;
+}
+
+function marketplaceStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    draft: "下書き",
+    published: "公開中",
+    archived: "アーカイブ",
+  };
+  return labelMap[value] ?? value;
+}
+
+function marketplacePriceTierLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    included: "標準",
+    paid: "有料",
+    enterprise: "個別",
+  };
+  return labelMap[value] ?? value;
+}
+
 function dateInput(value?: Date | null) {
   return value ? value.toISOString().slice(0, 10) : "";
 }
 
 function formatDate(value?: Date | null) {
   return value ? new Intl.DateTimeFormat("ja-JP").format(value) : "-";
+}
+
+function formatAuditData(value: unknown) {
+  return JSON.stringify(value, null, 2);
+}
+
+function AuditDataDetails({ beforeData, afterData }: { beforeData: unknown; afterData: unknown }) {
+  if (!beforeData && !afterData) {
+    return <span className="text-muted-foreground">-</span>;
+  }
+
+  return (
+    <details className="max-w-96 rounded-md border p-2">
+      <summary className="cursor-pointer text-xs font-medium">変更データ</summary>
+      <div className="mt-2 grid gap-2">
+        {beforeData ? (
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">変更前</p>
+            <pre className="max-h-40 overflow-auto rounded bg-muted p-2 text-xs">{formatAuditData(beforeData)}</pre>
+          </div>
+        ) : null}
+        {afterData ? (
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">変更後</p>
+            <pre className="max-h-40 overflow-auto rounded bg-muted p-2 text-xs">{formatAuditData(afterData)}</pre>
+          </div>
+        ) : null}
+      </div>
+    </details>
+  );
 }
 
 function CsvLink({ href, label }: { href: string; label: string }) {
@@ -628,11 +814,16 @@ export default async function Home({
     to?: string;
     hourlyRate?: string;
     requestId?: string;
+    billingError?: string;
   }>;
 }) {
   const params = (await searchParams) ?? {};
   const user = await requireUser();
-  const isAdmin = user.role === "ADMIN";
+  const isAdmin = canManageOrganization(user.role);
+  const canReview = canReviewSubmissions(user.role);
+  const canViewReports = canViewOrganizationReports(user.role);
+  const canViewAudit = canViewAuditLogs(user.role);
+  const canViewOrganizationActivity = canReview || canViewReports;
   const orgWhere = { organizationId: user.organizationId };
 
   const [
@@ -650,6 +841,17 @@ export default async function Home({
     logs,
     creativeReviews,
     auditLogs,
+    notifications,
+    billingPlans,
+    subscription,
+    billingEvents,
+    notificationChannels,
+    notificationDeliveries,
+    ssoSettings,
+    apiKeys,
+    implementationPackages,
+    marketplaceAssets,
+    reportSnapshots,
   ] = await Promise.all([
     prisma.user.findMany({ where: orgWhere, orderBy: { createdAt: "asc" } }),
     prisma.assessment.findMany({ where: orgWhere, orderBy: { createdAt: "desc" } }),
@@ -666,17 +868,17 @@ export default async function Home({
       orderBy: { createdAt: "desc" },
     }),
     prisma.usageRequest.findMany({
-      where: isAdmin ? orgWhere : { ...orgWhere, applicantId: user.id },
+      where: canViewOrganizationActivity ? orgWhere : { ...orgWhere, applicantId: user.id },
       include: { applicant: true, reviewedBy: true, tool: true, project: { include: { client: true } } },
       orderBy: { createdAt: "desc" },
     }),
     prisma.usageLog.findMany({
-      where: isAdmin ? orgWhere : { ...orgWhere, userId: user.id },
+      where: canViewOrganizationActivity ? orgWhere : { ...orgWhere, userId: user.id },
       include: { user: true, tool: true, project: { include: { client: true } }, template: true, request: true },
       orderBy: { createdAt: "desc" },
     }),
     prisma.creativeReview.findMany({
-      where: isAdmin ? orgWhere : { ...orgWhere, userId: user.id },
+      where: canViewOrganizationActivity ? orgWhere : { ...orgWhere, userId: user.id },
       include: {
         user: true,
         reviewer: true,
@@ -686,7 +888,7 @@ export default async function Home({
       },
       orderBy: { createdAt: "desc" },
     }),
-    isAdmin
+    canViewAudit
       ? prisma.auditLog.findMany({
           where: orgWhere,
           include: { user: true },
@@ -694,15 +896,77 @@ export default async function Home({
           take: 80,
         })
       : Promise.resolve([]),
+    prisma.notification.findMany({
+      where: { organizationId: user.organizationId, userId: user.id },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    }),
+    prisma.billingPlan.findMany({
+      where: { isActive: true },
+      orderBy: { monthlyPrice: "asc" },
+    }),
+    prisma.organizationSubscription.findUnique({
+      where: { organizationId: user.organizationId },
+      include: { billingPlan: true },
+    }),
+    prisma.billingEvent.findMany({
+      where: orgWhere,
+      orderBy: { createdAt: "desc" },
+      take: 12,
+    }),
+    prisma.notificationChannel.findMany({
+      where: orgWhere,
+      orderBy: [{ enabled: "desc" }, { channelType: "asc" }],
+    }),
+    prisma.notificationDelivery.findMany({
+      where: orgWhere,
+      include: { notificationChannel: true, notification: true },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    }),
+    prisma.ssoSetting.findMany({
+      where: orgWhere,
+      orderBy: [{ enabled: "desc" }, { providerType: "asc" }],
+    }),
+    prisma.apiKey.findMany({
+      where: orgWhere,
+      include: { createdBy: true },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.implementationPackage.findMany({
+      where: orgWhere,
+      include: {
+        tasks: {
+          include: { assignee: true },
+          orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
+        },
+      },
+      orderBy: [{ status: "asc" }, { startDate: "desc" }],
+    }),
+    prisma.marketplaceAsset.findMany({
+      where: orgWhere,
+      include: { createdBy: true },
+      orderBy: [{ status: "asc" }, { assetType: "asc" }, { createdAt: "desc" }],
+    }),
+    prisma.reportSnapshot.findMany({
+      where: orgWhere,
+      include: { createdBy: true },
+      orderBy: { createdAt: "desc" },
+      take: 12,
+    }),
   ]);
 
   const totalMinutesSaved = logs.reduce((sum, log) => sum + log.minutesSaved, 0);
   const totalHoursSaved = Math.round((totalMinutesSaved / 60) * 10) / 10;
+  const subscriptionSeatLimit = subscription?.seatLimit ?? users.length;
+  const subscriptionSeatUsage = percent(users.length, Math.max(subscriptionSeatLimit, 1));
+  const subscriptionSeatOver = users.length > subscriptionSeatLimit;
   const averageQuality =
     logs.length > 0
       ? Math.round((logs.reduce((sum, log) => sum + log.qualityScore, 0) / logs.length) * 10) / 10
       : 0;
   const pendingRequests = requests.filter((request) => request.status === "PENDING").length;
+  const unreadNotifications = notifications.filter((notification) => notification.status === "unread").length;
   const approvedRequests = requests.filter((request) => request.status === "APPROVED");
   const trainingTargetCount = trainings.reduce(
     (sum, training) =>
@@ -725,7 +989,7 @@ export default async function Home({
   );
   const trainingRate = percent(completedTrainings, trainingTargetCount);
   const loggableRequests = approvedRequests.filter(
-    (request) => isAdmin || request.applicantId === user.id,
+    (request) => canViewOrganizationActivity || request.applicantId === user.id,
   );
   const savedByWorkType = Array.from(
     logs.reduce((map, log) => {
@@ -922,17 +1186,27 @@ export default async function Home({
           <nav className="flex flex-wrap items-center gap-2 text-sm" aria-label="主要セクション">
             {[
               { href: "#dashboard", label: "効果測定" },
-              { href: "#setup", label: "セットアップ", adminOnly: true },
+              { href: "#notifications", label: unreadNotifications > 0 ? `通知 ${unreadNotifications}` : "通知" },
+              { href: "#notification-channels", label: "外部通知", requiresManage: true },
+              { href: "#security-integrations", label: "SSO/API", requiresManage: true },
+              { href: "#implementation-packages", label: "導入支援", requiresManage: true },
+              { href: "#setup", label: "セットアップ", requiresManage: true },
+              { href: "#billing", label: "契約", requiresManage: true },
               { href: "#diagnosis-report", label: "診断レポート" },
-              { href: "#monthly-report", label: "月次レポート", adminOnly: true },
+              { href: "#monthly-report", label: "月次レポート", requiresReports: true },
               { href: "#creative-reviews", label: "広告表現チェック" },
               { href: "#requests", label: "申請承認" },
               { href: "#logs", label: "利用ログ" },
-              { href: "#audit", label: "監査ログ", adminOnly: true },
+              { href: "#audit", label: "監査ログ", requiresAudit: true },
               { href: "#rules", label: "ルール" },
+              { href: "#marketplace", label: "資産", requiresManage: true },
               { href: "#templates", label: "テンプレ" },
               { href: "#training", label: "研修" },
-            ].filter((item) => !item.adminOnly || isAdmin).map((item) => (
+            ].filter((item) =>
+              (!item.requiresManage || isAdmin) &&
+              (!item.requiresReports || canViewReports) &&
+              (!item.requiresAudit || canViewAudit)
+            ).map((item) => (
               <a className="rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={item.href} key={item.href}>
                 {item.label}
               </a>
@@ -972,6 +1246,734 @@ export default async function Home({
             </Card>
           ))}
         </section>
+
+        <Panel
+          id="notifications"
+          title="通知"
+          description="AI利用申請の作成、承認結果、広告表現チェックの人間レビュー推奨など、自分が対応すべき更新を確認します。"
+          icon={<Bell className="size-4" aria-hidden="true" />}
+          meta={unreadNotifications > 0 ? <Badge variant="secondary">未読 {unreadNotifications}件</Badge> : null}
+        >
+          <div className="grid gap-3">
+            {notifications.map((notification) => (
+              <Card
+                className={`rounded-md ${notification.status === "unread" ? "border-primary/50 bg-primary/5" : ""}`}
+                key={notification.id}
+              >
+                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={notification.status === "unread" ? "default" : "secondary"}>
+                        {notification.status === "unread" ? "未読" : "既読"}
+                      </Badge>
+                      <span className="text-xs text-muted-foreground">{formatDate(notification.createdAt)}</span>
+                    </div>
+                    <div>
+                      <p className="font-medium">{notification.title}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{notification.body}</p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    {notification.actionHref ? (
+                      <Button asChild size="sm" variant="outline">
+                        <a href={notification.actionHref}>
+                          確認する
+                          <ArrowRight className="size-4" aria-hidden="true" />
+                        </a>
+                      </Button>
+                    ) : null}
+                    {notification.status === "unread" ? (
+                      <form action={markNotificationRead}>
+                        <input type="hidden" name="id" value={notification.id} />
+                        <Button size="sm" type="submit" variant="ghost">
+                          既読にする
+                        </Button>
+                      </form>
+                    ) : null}
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            {notifications.length === 0 ? (
+              <EmptyState
+                title="通知はまだありません"
+                description="AI利用申請や広告表現チェックで確認が必要な更新があると、ここに表示されます。"
+              />
+            ) : null}
+          </div>
+        </Panel>
+
+        {isAdmin ? (
+          <Panel
+            id="notification-channels"
+            title="外部通知設定"
+            description="メール、Slack、Chatwork、Teamsなどの通知先と送信予定ログを管理します。メールはSMTP環境変数、Webhook系はsecretRefの環境変数URLへ送信できます。"
+            icon={<Send className="size-4" aria-hidden="true" />}
+          >
+            <div className="grid gap-3 xl:grid-cols-[1fr_1.2fr]">
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>通知チャネルを追加</CardTitle>
+                  <CardDescription>
+                    Webhook URLやAPIトークンはDBへ直接保存せず、環境変数名などをsecretRefに登録します。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form action={createNotificationChannel} className="grid gap-3 md:grid-cols-2">
+                    <Field label="チャネル名"><TextInput name="name" defaultValue="Slack AI運用チャンネル" /></Field>
+                    <Field label="種別">
+                      <Select name="channelType" defaultValue="slack">
+                        <option value="email">メール</option>
+                        <option value="slack">Slack</option>
+                        <option value="chatwork">Chatwork</option>
+                        <option value="teams">Teams</option>
+                        <option value="webhook">Webhook</option>
+                      </Select>
+                    </Field>
+                    <Field label="送信先"><TextInput name="target" defaultValue="#ai-governance" /></Field>
+                    <Field label="secretRef" optional hint="Webhook系は必須。環境変数名のみ">
+                      <TextInput name="secretRef" required={false} defaultValue="SLACK_AI_GOVERNANCE_WEBHOOK" />
+                    </Field>
+                    <Field label="対象イベント" hint="all またはカンマ区切り。例: usage_request_created,creative_review_human_review_recommended">
+                      <TextInput name="eventTypes" defaultValue="all" />
+                    </Field>
+                    <label className="flex items-center gap-2 pt-6 text-sm font-medium">
+                      <input name="enabled" type="checkbox" />
+                      有効化する
+                    </label>
+                    <Field label="メモ" optional>
+                      <TextArea name="notes" required={false} defaultValue="メールはSMTP環境変数で送信します。Webhook URLやSMTPパスワードは環境変数に置き、必要に応じてsecretRefで参照します。" />
+                    </Field>
+                    <Button className="md:col-span-2" type="submit">
+                      <Plus className="size-4" />
+                      チャネルを追加
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <Card className="rounded-md">
+                <CardHeader>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div>
+                      <CardTitle>送信予定ログ</CardTitle>
+                      <CardDescription>
+                        有効なチャネルに対して作成された最新30件の送信キューです。Webhook系はsecretRefの環境変数URLへ送信できます。
+                      </CardDescription>
+                    </div>
+                    <form action={dispatchNotificationDeliveries} className="flex shrink-0 gap-2">
+                      <input type="hidden" name="limit" value="20" />
+                      <Button size="sm" type="submit" variant="outline">
+                        キューを処理
+                      </Button>
+                    </form>
+                  </div>
+                </CardHeader>
+                <CardContent className="overflow-x-auto">
+                  <table className="w-full min-w-[840px] text-left text-sm">
+                    <thead className="border-b text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-4 font-medium">日時</th>
+                        <th className="py-2 pr-4 font-medium">チャネル</th>
+                        <th className="py-2 pr-4 font-medium">種別</th>
+                        <th className="py-2 pr-4 font-medium">ステータス</th>
+                        <th className="py-2 pr-4 font-medium">通知</th>
+                        <th className="py-2 pr-4 font-medium">結果</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {notificationDeliveries.map((delivery) => (
+                        <tr key={delivery.id}>
+                          <td className="whitespace-nowrap py-2 pr-4">{formatDate(delivery.createdAt)}</td>
+                          <td className="py-2 pr-4">{delivery.notificationChannel.name}</td>
+                          <td className="whitespace-nowrap py-2 pr-4">{notificationChannelTypeLabel(delivery.channelType)}</td>
+                          <td className="whitespace-nowrap py-2 pr-4">{notificationDeliveryStatusLabel(delivery.status)}</td>
+                          <td className="py-2 pr-4">{delivery.notification?.title ?? "-"}</td>
+                          <td className="py-2 pr-4 text-xs text-muted-foreground">
+                            {delivery.deliveredAt ? `送信: ${formatDate(delivery.deliveredAt)}` : delivery.errorMessage ?? "-"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {notificationDeliveries.length === 0 ? (
+                    <p className="py-4 text-sm text-muted-foreground">
+                      外部通知の送信予定ログはまだありません。有効なチャネルがある状態で通知が作成されると記録されます。
+                    </p>
+                  ) : null}
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              {notificationChannels.map((channel) => (
+                <Card className="rounded-md" key={channel.id}>
+                  <CardHeader>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          <Badge variant={channel.enabled ? "default" : "secondary"}>
+                            {channel.enabled ? "有効" : "無効"}
+                          </Badge>
+                          <Badge variant="outline">{notificationChannelTypeLabel(channel.channelType)}</Badge>
+                        </div>
+                        <CardTitle className="text-base">{channel.name}</CardTitle>
+                        <CardDescription>{channel.target}</CardDescription>
+                      </div>
+                      <DeleteButton kind="notification_channel" id={channel.id} />
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-sm">
+                    <p className="rounded-md bg-muted p-2 text-xs">対象イベント: {channel.eventTypes}</p>
+                    <p className="text-muted-foreground">secretRef: {channel.secretRef ?? "未設定"}</p>
+                    <p>{channel.notes || "メモはありません。"}</p>
+                    <details className="rounded-md border p-3">
+                      <summary className="cursor-pointer font-medium">チャネル編集</summary>
+                      <form action={updateNotificationChannel} className="mt-3 grid gap-3">
+                        <input type="hidden" name="id" value={channel.id} />
+                        <Field label="チャネル名"><TextInput name="name" defaultValue={channel.name} /></Field>
+                        <Field label="種別">
+                          <Select name="channelType" defaultValue={channel.channelType}>
+                            <option value="email">メール</option>
+                            <option value="slack">Slack</option>
+                            <option value="chatwork">Chatwork</option>
+                            <option value="teams">Teams</option>
+                            <option value="webhook">Webhook</option>
+                          </Select>
+                        </Field>
+                        <Field label="送信先"><TextInput name="target" defaultValue={channel.target} /></Field>
+                        <Field label="secretRef" optional hint="Webhook系は必須。環境変数名のみ"><TextInput name="secretRef" required={false} defaultValue={channel.secretRef} /></Field>
+                        <Field label="対象イベント" hint="all または実装済みイベント名のカンマ区切り"><TextInput name="eventTypes" defaultValue={channel.eventTypes} /></Field>
+                        <label className="flex items-center gap-2 text-sm font-medium">
+                          <input name="enabled" defaultChecked={channel.enabled} type="checkbox" />
+                          有効化する
+                        </label>
+                        <Field label="メモ" optional><TextArea name="notes" required={false} defaultValue={channel.notes} /></Field>
+                        <Button size="sm" type="submit">保存</Button>
+                      </form>
+                    </details>
+                  </CardContent>
+                </Card>
+              ))}
+              {notificationChannels.length === 0 ? (
+                <EmptyState
+                  className="md:col-span-2"
+                  title="外部通知チャネルはまだありません"
+                  description="メール、Slack、Chatwork、Teamsなどの通知先を登録すると、通知作成時に送信予定ログを残せます。"
+                />
+              ) : null}
+            </div>
+          </Panel>
+        ) : null}
+
+        {isAdmin ? (
+          <Panel
+            id="security-integrations"
+            title="SSO / 外部APIキー"
+            description="本番運用に向けた認証・外部連携の管理です。OIDC SSOログインと read:reports スコープの外部APIで共有レポートを取得できます。SAMLは設定台帳です。"
+            icon={<KeyRound className="size-4" aria-hidden="true" />}
+          >
+            <div className="grid gap-3 xl:grid-cols-2">
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>SSO設定を追加</CardTitle>
+                  <CardDescription>
+                    Google Workspace、Microsoft Entra IDなどのOIDC接続情報を登録します。クライアントシークレットや証明書本文は保存せず、secretRefとして参照名だけを残します。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form action={createSsoSetting} className="grid gap-3 md:grid-cols-2">
+                    <Field label="方式">
+                      <Select name="providerType" defaultValue="oidc">
+                        <option value="oidc">OIDC</option>
+                        <option value="saml">SAML</option>
+                      </Select>
+                    </Field>
+                    <Field label="設定名">
+                      <TextInput name="name" defaultValue="Google Workspace SSO" />
+                    </Field>
+                    <Field label="対象ドメイン">
+                      <TextInput name="domain" defaultValue="agency.example.jp" />
+                    </Field>
+                    <Field label="許可ロール" hint="OWNER,ADMIN,MANAGER,REVIEWER,MEMBER,VIEWER のカンマ区切り">
+                      <TextInput name="allowedRoles" defaultValue="MEMBER,VIEWER" />
+                    </Field>
+                    <Field label="Issuer" optional>
+                      <TextInput name="issuer" required={false} placeholder="https://accounts.google.com" />
+                    </Field>
+                    <Field label="SSO URL" optional>
+                      <TextInput name="ssoUrl" required={false} placeholder="OIDCのauthorization_endpoint。空欄ならIssuerのDiscoveryを使います。" />
+                    </Field>
+                    <Field label="Client ID" optional>
+                      <TextInput name="clientId" required={false} />
+                    </Field>
+                    <Field label="secretRef" optional hint="環境変数名のみ。シークレット本文は保存しません">
+                      <TextInput name="secretRef" required={false} placeholder="GOOGLE_SSO_CLIENT_SECRET" />
+                    </Field>
+                    <Field label="certificateRef" optional hint="環境変数名またはシークレット名のみ">
+                      <TextInput name="certificateRef" required={false} placeholder="GOOGLE_SAML_CERT" />
+                    </Field>
+                    <div className="grid gap-2 pt-6 text-sm font-medium">
+                      <label className="flex items-center gap-2">
+                        <input name="enabled" type="checkbox" />
+                        有効化する
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input name="enforced" type="checkbox" />
+                        このドメインではSSO必須にする
+                      </label>
+                    </div>
+                    <Field label="メモ" optional>
+                      <TextArea name="notes" required={false} defaultValue="OIDCはログイン画面から利用できます。SAMLは設定台帳として管理します。" />
+                    </Field>
+                    <Button className="md:col-span-2" type="submit">
+                      <Plus className="size-4" />
+                      SSO設定を追加
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>外部APIキーを追加</CardTitle>
+                  <CardDescription>
+                    共有レポート参照APIなどで使うキーです。キー本体は保存せず、prefixとhashのみを保持します。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form action="/api/api-keys/create" className="grid gap-3 md:grid-cols-2" method="post">
+                    <Field label="キー名">
+                      <TextInput name="name" defaultValue="月次レポート参照キー" />
+                    </Field>
+                    <Field label="ステータス">
+                      <Select name="status" defaultValue="active">
+                        <option value="active">有効</option>
+                        <option value="disabled">無効</option>
+                      </Select>
+                    </Field>
+                    <Field label="スコープ" hint="MVPでは read:reports のみ利用できます">
+                      <TextInput name="scopes" defaultValue="read:reports" />
+                    </Field>
+                    <Field label="有効期限" optional>
+                      <TextInput name="expiresAt" type="date" required={false} />
+                    </Field>
+                    <Field label="キー本文" optional hint="外部APIで使う値。aip_で始まる24文字以上。空欄の場合は内部生成します。">
+                      <TextInput name="secret" required={false} placeholder="aip_xxxxxxxxxxxxxxxxxxxxxxxx" />
+                    </Field>
+                    <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground md:col-span-2">
+                      キー本文はDBに保存せず、prefixとhashだけを保持します。作成後の画面で一度だけ表示されるため、安全な保管先に保存してください。
+                    </p>
+                    <Button className="md:col-span-2" type="submit">
+                      <Plus className="size-4" />
+                      APIキーを追加
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="grid gap-3 xl:grid-cols-2">
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold">SSO設定一覧</h3>
+                {ssoSettings.map((setting) => (
+                  <Card className="rounded-md" key={setting.id}>
+                    <CardHeader>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap gap-2">
+                            <Badge variant={setting.enabled ? "default" : "secondary"}>
+                              {setting.enabled ? "有効" : "無効"}
+                            </Badge>
+                            <Badge variant={setting.enforced ? "destructive" : "outline"}>
+                              {setting.enforced ? "SSO必須" : "任意"}
+                            </Badge>
+                            <Badge variant="outline">{ssoProviderTypeLabel(setting.providerType)}</Badge>
+                          </div>
+                          <CardTitle className="text-base">{setting.name}</CardTitle>
+                          <CardDescription>{setting.domain}</CardDescription>
+                        </div>
+                        <DeleteButton kind="sso_setting" id={setting.id} />
+                      </div>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-sm">
+                      <div className="grid gap-2 text-muted-foreground sm:grid-cols-2">
+                        <p>Issuer: {setting.issuer ?? "未設定"}</p>
+                        <p>SSO URL: {setting.ssoUrl ?? "未設定"}</p>
+                        <p>Client ID: {setting.clientId ?? "未設定"}</p>
+                        <p>secretRef: {setting.secretRef ?? "未設定"}</p>
+                        <p>certificateRef: {setting.certificateRef ?? "未設定"}</p>
+                        <p>許可ロール: {setting.allowedRoles}</p>
+                      </div>
+                      <p className="rounded-md bg-muted p-2 text-xs">{setting.notes || "メモはありません。"}</p>
+                      <details className="rounded-md border p-3">
+                        <summary className="cursor-pointer font-medium">SSO設定を編集</summary>
+                        <form action={updateSsoSetting} className="mt-3 grid gap-3 md:grid-cols-2">
+                          <input type="hidden" name="id" value={setting.id} />
+                          <Field label="方式">
+                            <Select name="providerType" defaultValue={setting.providerType}>
+                              <option value="oidc">OIDC</option>
+                              <option value="saml">SAML</option>
+                            </Select>
+                          </Field>
+                          <Field label="設定名"><TextInput name="name" defaultValue={setting.name} /></Field>
+                          <Field label="対象ドメイン"><TextInput name="domain" defaultValue={setting.domain} /></Field>
+                          <Field label="許可ロール" hint="実在ロールのカンマ区切り"><TextInput name="allowedRoles" defaultValue={setting.allowedRoles} /></Field>
+                          <Field label="Issuer" optional><TextInput name="issuer" required={false} defaultValue={setting.issuer} /></Field>
+                          <Field label="SSO URL" optional><TextInput name="ssoUrl" required={false} defaultValue={setting.ssoUrl} /></Field>
+                          <Field label="Client ID" optional><TextInput name="clientId" required={false} defaultValue={setting.clientId} /></Field>
+                          <Field label="secretRef" optional hint="環境変数名のみ"><TextInput name="secretRef" required={false} defaultValue={setting.secretRef} /></Field>
+                          <Field label="certificateRef" optional hint="環境変数名またはシークレット名のみ"><TextInput name="certificateRef" required={false} defaultValue={setting.certificateRef} /></Field>
+                          <div className="grid gap-2 pt-6 text-sm font-medium">
+                            <label className="flex items-center gap-2">
+                              <input name="enabled" defaultChecked={setting.enabled} type="checkbox" />
+                              有効化する
+                            </label>
+                            <label className="flex items-center gap-2">
+                              <input name="enforced" defaultChecked={setting.enforced} type="checkbox" />
+                              SSO必須にする
+                            </label>
+                          </div>
+                          <Field label="メモ" optional><TextArea name="notes" required={false} defaultValue={setting.notes} /></Field>
+                          <Button className="md:col-span-2" size="sm" type="submit">保存</Button>
+                        </form>
+                      </details>
+                    </CardContent>
+                  </Card>
+                ))}
+                {ssoSettings.length === 0 ? (
+                  <EmptyState
+                    title="SSO設定はまだありません"
+                    description="OIDCまたはSAMLの接続予定情報を登録すると、認証方式、対象ドメイン、secretRefを監査できるようになります。"
+                  />
+                ) : null}
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold">外部APIキー一覧</h3>
+                {apiKeys.map((key) => (
+                  <Card className="rounded-md" key={key.id}>
+                    <CardHeader>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap gap-2">
+                            <Badge variant={key.status === "active" ? "default" : "secondary"}>
+                              {apiKeyStatusLabel(key.status)}
+                            </Badge>
+                            <Badge variant="outline">{key.keyPrefix}...</Badge>
+                          </div>
+                          <CardTitle className="text-base">{key.name}</CardTitle>
+                          <CardDescription>
+                            作成者: {key.createdBy?.name ?? "不明"} / 作成日: {formatDate(key.createdAt)}
+                          </CardDescription>
+                        </div>
+                        <DeleteButton kind="api_key" id={key.id} />
+                      </div>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-sm">
+                      <div className="grid gap-2 text-muted-foreground sm:grid-cols-2">
+                        <p>スコープ: {key.scopes}</p>
+                        <p>有効期限: {formatDate(key.expiresAt)}</p>
+                        <p>最終利用: {formatDate(key.lastUsedAt)}</p>
+                        <p>保存形式: prefix + hash</p>
+                      </div>
+                      <details className="rounded-md border p-3">
+                        <summary className="cursor-pointer font-medium">APIキー設定を編集</summary>
+                        <form action={updateApiKey} className="mt-3 grid gap-3 md:grid-cols-2">
+                          <input type="hidden" name="id" value={key.id} />
+                          <Field label="キー名"><TextInput name="name" defaultValue={key.name} /></Field>
+                          <Field label="ステータス">
+                            <Select name="status" defaultValue={key.status}>
+                              <option value="active">有効</option>
+                              <option value="disabled">無効</option>
+                              <option value="expired">期限切れ</option>
+                            </Select>
+                          </Field>
+                          <Field label="スコープ"><TextInput name="scopes" defaultValue={key.scopes} /></Field>
+                          <Field label="有効期限" optional>
+                            <TextInput name="expiresAt" type="date" required={false} defaultValue={dateInput(key.expiresAt)} />
+                          </Field>
+                          <Button className="md:col-span-2" size="sm" type="submit">保存</Button>
+                        </form>
+                      </details>
+                    </CardContent>
+                  </Card>
+                ))}
+                {apiKeys.length === 0 ? (
+                  <EmptyState
+                    title="外部APIキーはまだありません"
+                    description="read:reports スコープのAPIキーを作成すると、共有レポート一覧と単体取得APIを利用できます。"
+                  />
+                ) : null}
+              </div>
+            </div>
+          </Panel>
+        ) : null}
+
+        {isAdmin ? (
+          <Panel
+            id="implementation-packages"
+            title="導入支援パッケージ"
+            description="本番ADRのConsulting-enabled SaaSに向けて、初期診断、ルール整備、研修、テンプレート展開、月次レビューなどの支援タスクを管理します。"
+            icon={<ClipboardCheck className="size-4" aria-hidden="true" />}
+          >
+            <div className="grid gap-3 lg:grid-cols-[0.9fr_1.5fr]">
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>パッケージを追加</CardTitle>
+                  <CardDescription>
+                    広告会社へのAI導入支援を、期間・担当コンサル・タスク単位で管理します。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form action={createImplementationPackage} className="grid gap-3">
+                    <Field label="パッケージ名">
+                      <TextInput name="title" defaultValue="広告会社向けAI導入支援パッケージ" />
+                    </Field>
+                    <Field label="ステータス">
+                      <Select name="status" defaultValue="proposed">
+                        <option value="proposed">提案中</option>
+                        <option value="in_progress">進行中</option>
+                        <option value="completed">完了</option>
+                      </Select>
+                    </Field>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="開始日" optional>
+                        <TextInput name="startDate" type="date" required={false} />
+                      </Field>
+                      <Field label="終了日" optional>
+                        <TextInput name="endDate" type="date" required={false} />
+                      </Field>
+                    </div>
+                    <Field label="担当コンサルタント">
+                      <TextInput name="consultantName" defaultValue="AI導入コンサルタント" />
+                    </Field>
+                    <Field label="メモ" optional>
+                      <TextArea
+                        name="notes"
+                        required={false}
+                        defaultValue="初期診断、社内ルール整備、研修、テンプレート展開、月次レビューをまとめて支援します。"
+                      />
+                    </Field>
+                    <Button type="submit">
+                      <Plus className="size-4" />
+                      パッケージを追加
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-3">
+                {implementationPackages.map((implementationPackage) => {
+                  const doneTasks = implementationPackage.tasks.filter((task) => task.status === "done").length;
+                  const taskProgress = percent(doneTasks, implementationPackage.tasks.length);
+                  return (
+                    <Card className="rounded-md" key={implementationPackage.id}>
+                      <CardHeader>
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap gap-2">
+                              <Badge
+                                className={implementationStatusClass(implementationPackage.status)}
+                                variant="outline"
+                              >
+                                {implementationPackageStatusLabel(implementationPackage.status)}
+                              </Badge>
+                              <Badge variant="secondary">
+                                {doneTasks} / {implementationPackage.tasks.length} タスク完了
+                              </Badge>
+                            </div>
+                            <CardTitle className="text-base">{implementationPackage.title}</CardTitle>
+                            <CardDescription>
+                              {implementationPackage.consultantName} / {formatDate(implementationPackage.startDate)} -{" "}
+                              {formatDate(implementationPackage.endDate)}
+                            </CardDescription>
+                          </div>
+                          <DeleteButton kind="implementation_package" id={implementationPackage.id} />
+                        </div>
+                      </CardHeader>
+                      <CardContent className="space-y-4">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-xs text-muted-foreground">
+                            <span>支援タスク進捗</span>
+                            <span>{taskProgress}%</span>
+                          </div>
+                          <ProgressBar value={taskProgress} />
+                        </div>
+                        <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
+                          {implementationPackage.notes || "メモはありません。"}
+                        </p>
+
+                        <details className="rounded-md border p-3">
+                          <summary className="cursor-pointer text-sm font-medium">パッケージを編集</summary>
+                          <form action={updateImplementationPackage} className="mt-3 grid gap-3 md:grid-cols-2">
+                            <input type="hidden" name="id" value={implementationPackage.id} />
+                            <Field label="パッケージ名">
+                              <TextInput name="title" defaultValue={implementationPackage.title} />
+                            </Field>
+                            <Field label="ステータス">
+                              <Select name="status" defaultValue={implementationPackage.status}>
+                                <option value="proposed">提案中</option>
+                                <option value="in_progress">進行中</option>
+                                <option value="completed">完了</option>
+                              </Select>
+                            </Field>
+                            <Field label="開始日" optional>
+                              <TextInput
+                                name="startDate"
+                                type="date"
+                                required={false}
+                                defaultValue={dateInput(implementationPackage.startDate)}
+                              />
+                            </Field>
+                            <Field label="終了日" optional>
+                              <TextInput
+                                name="endDate"
+                                type="date"
+                                required={false}
+                                defaultValue={dateInput(implementationPackage.endDate)}
+                              />
+                            </Field>
+                            <Field label="担当コンサルタント">
+                              <TextInput name="consultantName" defaultValue={implementationPackage.consultantName} />
+                            </Field>
+                            <Field label="メモ" optional>
+                              <TextArea name="notes" required={false} defaultValue={implementationPackage.notes} />
+                            </Field>
+                            <Button className="md:col-span-2" size="sm" type="submit">
+                              保存
+                            </Button>
+                          </form>
+                        </details>
+
+                        <div className="space-y-2">
+                          <h3 className="text-sm font-semibold">支援タスク</h3>
+                          {implementationPackage.tasks.map((task) => (
+                            <div className="rounded-md border p-3" key={task.id}>
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="space-y-1">
+                                  <Badge className={implementationStatusClass(task.status)} variant="outline">
+                                    {implementationTaskStatusLabel(task.status)}
+                                  </Badge>
+                                  <p className="font-medium">{task.title}</p>
+                                  <p className="text-xs text-muted-foreground">
+                                    担当: {task.assignee?.name ?? "未設定"} / 期限: {formatDate(task.dueDate)}
+                                  </p>
+                                </div>
+                                <DeleteButton kind="implementation_task" id={task.id} />
+                              </div>
+                              {task.description ? (
+                                <p className="mt-2 text-sm text-muted-foreground">{task.description}</p>
+                              ) : null}
+                              <details className="mt-3 rounded-md bg-muted p-3">
+                                <summary className="cursor-pointer text-sm font-medium">タスクを編集</summary>
+                                <form action={updateImplementationTask} className="mt-3 grid gap-3 md:grid-cols-2">
+                                  <input type="hidden" name="id" value={task.id} />
+                                  <Field label="タスク名">
+                                    <TextInput name="title" defaultValue={task.title} />
+                                  </Field>
+                                  <Field label="ステータス">
+                                    <Select name="status" defaultValue={task.status}>
+                                      <option value="todo">未着手</option>
+                                      <option value="in_progress">進行中</option>
+                                      <option value="done">完了</option>
+                                      <option value="blocked">保留</option>
+                                    </Select>
+                                  </Field>
+                                  <Field label="担当者" optional>
+                                    <Select name="assigneeId" defaultValue={task.assigneeId} required={false}>
+                                      <option value="">未設定</option>
+                                      {users.map((targetUser) => (
+                                        <option key={targetUser.id} value={targetUser.id}>
+                                          {targetUser.name} / {targetUser.role}
+                                        </option>
+                                      ))}
+                                    </Select>
+                                  </Field>
+                                  <Field label="期限" optional>
+                                    <TextInput
+                                      name="dueDate"
+                                      type="date"
+                                      required={false}
+                                      defaultValue={dateInput(task.dueDate)}
+                                    />
+                                  </Field>
+                                  <Field label="説明" optional>
+                                    <TextArea name="description" required={false} defaultValue={task.description} />
+                                  </Field>
+                                  <Button className="md:col-span-2" size="sm" type="submit">
+                                    保存
+                                  </Button>
+                                </form>
+                              </details>
+                            </div>
+                          ))}
+                          {implementationPackage.tasks.length === 0 ? (
+                            <p className="rounded-md border p-3 text-sm text-muted-foreground">
+                              タスクはまだありません。初期診断、ルール整備、研修、テンプレート展開、月次レビューなどを追加してください。
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <details className="rounded-md border p-3">
+                          <summary className="cursor-pointer text-sm font-medium">タスクを追加</summary>
+                          <form action={createImplementationTask} className="mt-3 grid gap-3 md:grid-cols-2">
+                            <input
+                              type="hidden"
+                              name="implementationPackageId"
+                              value={implementationPackage.id}
+                            />
+                            <Field label="タスク名">
+                              <TextInput name="title" defaultValue="月次レビュー資料の作成" />
+                            </Field>
+                            <Field label="ステータス">
+                              <Select name="status" defaultValue="todo">
+                                <option value="todo">未着手</option>
+                                <option value="in_progress">進行中</option>
+                                <option value="done">完了</option>
+                                <option value="blocked">保留</option>
+                              </Select>
+                            </Field>
+                            <Field label="担当者" optional>
+                              <Select name="assigneeId" required={false}>
+                                <option value="">未設定</option>
+                                {users.map((targetUser) => (
+                                  <option key={targetUser.id} value={targetUser.id}>
+                                    {targetUser.name} / {targetUser.role}
+                                  </option>
+                                ))}
+                              </Select>
+                            </Field>
+                            <Field label="期限" optional>
+                              <TextInput name="dueDate" type="date" required={false} />
+                            </Field>
+                            <Field label="説明" optional>
+                              <TextArea
+                                name="description"
+                                required={false}
+                                defaultValue="利用ログ、研修完了率、広告表現チェック結果を整理して、次月の改善提案につなげます。"
+                              />
+                            </Field>
+                            <Button className="md:col-span-2" size="sm" type="submit">
+                              <Plus className="size-4" />
+                              タスクを追加
+                            </Button>
+                          </form>
+                        </details>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+                {implementationPackages.length === 0 ? (
+                  <EmptyState
+                    title="導入支援パッケージはまだありません"
+                    description="AI導入支援をSaaS上で型化するため、初期診断、ルール整備、研修、テンプレート展開、月次レビューのタスクを登録してください。"
+                  />
+                ) : null}
+              </div>
+            </div>
+          </Panel>
+        ) : null}
 
         {isAdmin ? (
           <section id="setup" className="mt-4 scroll-mt-24">
@@ -1020,11 +2022,220 @@ export default async function Home({
           </section>
         ) : null}
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          <CsvLink href="/api/export/usage-logs" label="利用ログCSV" />
-          <CsvLink href="/api/export/usage-requests" label="申請CSV" />
-          <CsvLink href="/api/export/effectiveness" label="効果測定CSV" />
-        </div>
+        {isAdmin ? (
+          <Panel
+            id="billing"
+            title="契約 / プラン管理"
+            description="本番運用に向けた契約状態、席数、請求予定額、Stripe Checkout / Customer Portal、外部決済Webhookを管理します。"
+            icon={<CreditCard className="size-4" aria-hidden="true" />}
+          >
+            {subscription ? (
+              <div className="grid gap-3 lg:grid-cols-[1fr_1.4fr]">
+                <Card className="rounded-md">
+                  <CardHeader>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <CardTitle>{subscription.billingPlan.name}</CardTitle>
+                        <CardDescription>{subscription.billingPlan.description}</CardDescription>
+                      </div>
+                      <Badge className={subscriptionStatusClass(subscription.status)} variant="outline">
+                        {subscriptionStatusLabel(subscription.status)}
+                      </Badge>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-4 text-sm">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-md border p-3">
+                        <p className="text-xs text-muted-foreground">利用席数</p>
+                        <p className="mt-1 text-lg font-semibold">
+                          {users.length} / {subscription.seatLimit}席
+                        </p>
+                        <ProgressBar value={subscriptionSeatUsage} />
+                        {subscriptionSeatOver ? (
+                          <p className="mt-1 text-xs text-destructive">契約席数を超過しています。</p>
+                        ) : null}
+                      </div>
+                      <div className="rounded-md border p-3">
+                        <p className="text-xs text-muted-foreground">次回請求予定額</p>
+                        <p className="mt-1 text-lg font-semibold">{formatCurrency(subscription.nextBillingAmount)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          基本月額: {formatCurrency(subscription.billingPlan.monthlyPrice)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid gap-2 text-muted-foreground sm:grid-cols-2">
+                      <p>トライアル終了: {formatDate(subscription.trialEndsAt)}</p>
+                      <p>契約期間: {formatDate(subscription.currentPeriodStart)} - {formatDate(subscription.currentPeriodEnd)}</p>
+                      <p>Customer ID: {subscription.externalCustomerId ?? "未接続"}</p>
+                      <p>Subscription ID: {subscription.externalSubscriptionId ?? "未接続"}</p>
+                    </div>
+                    <p className="rounded-md bg-muted p-3 text-xs">{subscription.notes || "契約メモは未登録です。"}</p>
+                    {params.billingError ? (
+                      <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+                        Stripe連携に失敗しました。STRIPE_SECRET_KEY、Price ID、Customer ID、Customer Portal設定を確認してください。
+                      </p>
+                    ) : null}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <form action="/api/billing/checkout" className="grid gap-2" method="post">
+                        <Select name="billingPlanId" defaultValue={subscription.billingPlanId}>
+                          {billingPlans.map((plan) => (
+                            <option key={plan.id} value={plan.id}>
+                              {plan.name} / {formatCurrency(plan.monthlyPrice)}
+                            </option>
+                          ))}
+                        </Select>
+                        <Button className="w-full" type="submit" variant="outline">
+                          Stripe Checkoutへ進む
+                        </Button>
+                      </form>
+                      <form action="/api/billing/portal" className="flex items-end" method="post">
+                        <Button className="w-full" type="submit" variant="outline">
+                          Customer Portalを開く
+                        </Button>
+                      </form>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="rounded-md">
+                  <CardHeader>
+                    <CardTitle>契約情報を更新</CardTitle>
+                    <CardDescription>
+                      社内管理値を更新します。Stripe Checkout / Customer Portalの結果はWebhookまたはイベントログで反映します。
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <form action={updateOrganizationSubscription} className="grid gap-3 md:grid-cols-2">
+                      <input type="hidden" name="id" value={subscription.id} />
+                      <Field label="プラン">
+                        <Select name="billingPlanId" defaultValue={subscription.billingPlanId}>
+                          {billingPlans.map((plan) => (
+                            <option key={plan.id} value={plan.id}>
+                              {plan.name} / {formatCurrency(plan.monthlyPrice)}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Field label="契約ステータス">
+                        <Select name="status" defaultValue={subscription.status}>
+                          <option value="trialing">トライアル</option>
+                          <option value="active">有効</option>
+                          <option value="past_due">支払い確認中</option>
+                          <option value="paused">一時停止</option>
+                          <option value="canceled">解約</option>
+                          <option value="unpaid">未払い</option>
+                          <option value="incomplete">未完了</option>
+                          <option value="incomplete_expired">未完了期限切れ</option>
+                        </Select>
+                      </Field>
+                      <Field label="契約席数" hint="現在の利用者数は保存時に自動再計算されます。">
+                        <TextInput name="seatLimit" type="number" min={1} defaultValue={subscription.seatLimit} />
+                      </Field>
+                      <Field label="次回請求予定額">
+                        <TextInput name="nextBillingAmount" type="number" min={0} defaultValue={subscription.nextBillingAmount} />
+                      </Field>
+                      <Field label="トライアル終了日" optional>
+                        <TextInput name="trialEndsAt" type="date" required={false} defaultValue={dateInput(subscription.trialEndsAt)} />
+                      </Field>
+                      <Field label="契約期間開始" optional>
+                        <TextInput name="currentPeriodStart" type="date" required={false} defaultValue={dateInput(subscription.currentPeriodStart)} />
+                      </Field>
+                      <Field label="契約期間終了" optional>
+                        <TextInput name="currentPeriodEnd" type="date" required={false} defaultValue={dateInput(subscription.currentPeriodEnd)} />
+                      </Field>
+                      <Field label="外部Customer ID" optional hint="Stripe IDなど。英数字、_、-、: のみ">
+                        <TextInput name="externalCustomerId" required={false} defaultValue={subscription.externalCustomerId} />
+                      </Field>
+                      <Field label="外部Subscription ID" optional hint="Stripe IDなど。英数字、_、-、: のみ">
+                        <TextInput name="externalSubscriptionId" required={false} defaultValue={subscription.externalSubscriptionId} />
+                      </Field>
+                      <Field label="契約メモ" optional>
+                        <TextArea name="notes" required={false} defaultValue={subscription.notes} />
+                      </Field>
+                      <Button className="md:col-span-2" type="submit">
+                        <CreditCard className="size-4" />
+                        契約情報を保存
+                      </Button>
+                    </form>
+                  </CardContent>
+                </Card>
+
+                <Card className="rounded-md lg:col-span-2">
+                  <CardHeader>
+                    <CardTitle>決済イベントログ</CardTitle>
+                    <CardDescription>
+                      外部決済から受け取ったWebhookの処理結果を確認します。受信APIは POST /api/billing/webhook、認証ヘッダーは x-billing-webhook-secret です。
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {billingEvents.length > 0 ? (
+                      <div className="w-full min-w-0 overflow-x-auto">
+                        <table className="w-full min-w-[760px] text-left text-sm">
+                          <thead className="border-b text-muted-foreground">
+                            <tr>
+                              <th className="py-2 pr-4 font-medium">受信日時</th>
+                              <th className="py-2 pr-4 font-medium">イベント</th>
+                              <th className="py-2 pr-4 font-medium">処理状態</th>
+                              <th className="py-2 pr-4 font-medium">金額</th>
+                              <th className="py-2 pr-4 font-medium">外部ID</th>
+                              <th className="py-2 font-medium">結果</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y">
+                            {billingEvents.map((event) => (
+                              <tr key={event.id}>
+                                <td className="whitespace-nowrap py-3 pr-4 text-muted-foreground">
+                                  {formatDate(event.createdAt)}
+                                </td>
+                                <td className="py-3 pr-4">
+                                  <div className="font-medium">{event.eventType}</div>
+                                  <div className="text-xs text-muted-foreground">{event.provider}</div>
+                                </td>
+                                <td className="py-3 pr-4">
+                                  <Badge className={billingEventStatusClass(event.status)} variant="outline">
+                                    {event.status}
+                                  </Badge>
+                                </td>
+                                <td className="whitespace-nowrap py-3 pr-4">
+                                  {event.amount === null ? "-" : `${formatCurrency(event.amount)} / ${event.currency}`}
+                                </td>
+                                <td className="py-3 pr-4 text-xs text-muted-foreground">
+                                  <div>Customer: {event.externalCustomerId ?? "-"}</div>
+                                  <div>Subscription: {event.externalSubscriptionId ?? "-"}</div>
+                                </td>
+                                <td className="max-w-72 py-3 text-xs text-muted-foreground">
+                                  {event.errorMessage ?? (event.processedAt ? `処理日時: ${formatDate(event.processedAt)}` : "処理待ち")}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <EmptyState
+                        title="決済イベントはまだありません"
+                        description="BILLING_WEBHOOK_SECRETを設定し、外部決済側からWebhookを送ると受信履歴と契約反映結果がここに表示されます。"
+                      />
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            ) : (
+              <EmptyState
+                title="契約情報がまだありません"
+                description="マイグレーション適用後、組織にはトライアル契約が自動作成されます。見つからない場合はDB状態を確認してください。"
+              />
+            )}
+          </Panel>
+        ) : null}
+
+        {isAdmin ? (
+          <div className="mt-4 flex flex-wrap gap-2">
+            <CsvLink href="/api/export/usage-logs" label="利用ログCSV" />
+            <CsvLink href="/api/export/usage-requests" label="申請CSV" />
+            <CsvLink href="/api/export/effectiveness" label="効果測定CSV" />
+          </div>
+        ) : null}
 
         <Panel
           id="effectiveness"
@@ -1182,7 +2393,7 @@ export default async function Home({
           </div>
         </Panel>
 
-        {isAdmin ? (
+        {canViewReports ? (
           <Panel
             id="monthly-report"
             title="月次AI活用レポート"
@@ -1219,8 +2430,94 @@ export default async function Home({
                     <Button type="submit" className="w-full">集計する</Button>
                   </div>
                 </form>
+                {isAdmin ? (
+                  <form action={createMonthlyReportSnapshot} className="mt-4 grid gap-3 border-t pt-4 md:grid-cols-5">
+                    <Field label="共有レポート名">
+                      <TextInput
+                        name="title"
+                        defaultValue={`${reportStart.getFullYear()}年${reportStart.getMonth() + 1}月 AI活用レポート`}
+                      />
+                    </Field>
+                    <Field label="開始日">
+                      <TextInput name="periodStart" type="date" defaultValue={dateInput(reportStart)} />
+                    </Field>
+                    <Field label="終了日">
+                      <TextInput name="periodEnd" type="date" defaultValue={dateInput(reportEnd)} />
+                    </Field>
+                    <Field label="時給単価" hint="0以上の整数">
+                      <TextInput name="hourlyRate" type="number" defaultValue={hourlyRate} min={0} step={1} />
+                    </Field>
+                    <Field label="有効期限" optional>
+                      <TextInput name="expiresAt" type="date" required={false} />
+                    </Field>
+                    <Field label="アクセスコード" optional hint="設定する場合は8文字以上。URLには含めません">
+                      <TextInput
+                        name="accessCode"
+                        required={false}
+                        placeholder="共有先に別送する任意コード"
+                      />
+                    </Field>
+                    <Button className="md:col-span-5" type="submit">
+                      <Plus className="size-4" />
+                      共有レポートを作成
+                    </Button>
+                  </form>
+                ) : null}
               </CardContent>
             </Card>
+
+            {isAdmin ? (
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>共有レポートURL</CardTitle>
+                  <CardDescription>
+                    作成済みスナップショットです。共有URLはログイン不要で閲覧できます。クライアント名などの扱いに注意してください。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  {reportSnapshots.map((snapshot) => (
+                    <div className="rounded-md border p-3" key={snapshot.id}>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <p className="font-medium">{snapshot.title}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(snapshot.periodStart)} - {formatDate(snapshot.periodEnd)} / 作成者:{" "}
+                            {snapshot.createdBy?.name ?? "不明"} / 期限: {formatDate(snapshot.expiresAt)}
+                          </p>
+                          {snapshot.accessCodeHash ? (
+                            <Badge className="mt-2" variant="secondary">
+                              アクセスコード保護
+                            </Badge>
+                          ) : null}
+                          <a
+                            className="mt-2 block break-all text-primary underline-offset-4 hover:underline"
+                            href={`/reports/${snapshot.shareToken}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            /reports/{snapshot.shareToken}
+                          </a>
+                          <a
+                            className="mt-1 inline-flex text-xs text-primary underline-offset-4 hover:underline"
+                            href={`/reports/${snapshot.shareToken}/pdf`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            PDFをダウンロード
+                          </a>
+                        </div>
+                        <DeleteButton kind="report_snapshot" id={snapshot.id} />
+                      </div>
+                    </div>
+                  ))}
+                  {reportSnapshots.length === 0 ? (
+                    <p className="rounded-md border border-dashed p-3 text-muted-foreground">
+                      共有レポートはまだありません。対象期間を指定してスナップショットを作成してください。
+                    </p>
+                  ) : null}
+                </CardContent>
+              </Card>
+            ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
               {monthlyKpis.map((item) => (
@@ -1885,6 +3182,210 @@ export default async function Home({
           </div>
         </Panel>
 
+        {isAdmin ? (
+          <Panel
+            id="marketplace"
+            title="テンプレート資産マーケットプレイス"
+            description="プロンプト、社内ルール、研修、ロードマップを広告会社向けの再利用資産として管理します。公開済み資産は既存機能へ展開できます。"
+            icon={<Library className="size-4" aria-hidden="true" />}
+          >
+            <div className="grid gap-3 lg:grid-cols-[0.9fr_1.5fr]">
+              <Card className="rounded-md">
+                <CardHeader>
+                  <CardTitle>資産を追加</CardTitle>
+                  <CardDescription>
+                    業務別・業界別テンプレートを資産として登録します。外部販売や決済は未接続です。
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form action={createMarketplaceAsset} className="grid gap-3">
+                    <Field label="資産種別">
+                      <Select name="assetType" defaultValue="prompt_template">
+                        <option value="prompt_template">プロンプトテンプレート</option>
+                        <option value="policy_rule">社内AI利用ルール</option>
+                        <option value="training_course">研修コンテンツ</option>
+                        <option value="roadmap_item">ロードマップ項目</option>
+                        <option value="checklist">チェックリスト</option>
+                      </Select>
+                    </Field>
+                    <Field label="タイトル">
+                      <TextInput name="title" defaultValue="媒体別広告文案テンプレート" />
+                    </Field>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="カテゴリ">
+                        <TextInput name="category" defaultValue="広告文案" />
+                      </Field>
+                      <Field label="対象業界">
+                        <TextInput name="targetIndustry" defaultValue="広告会社" />
+                      </Field>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="公開状態">
+                        <Select name="status" defaultValue="draft">
+                          <option value="draft">下書き</option>
+                          <option value="published">公開中</option>
+                          <option value="archived">アーカイブ</option>
+                        </Select>
+                      </Field>
+                      <Field label="価格区分">
+                        <Select name="priceTier" defaultValue="included">
+                          <option value="included">標準</option>
+                          <option value="paid">有料</option>
+                          <option value="enterprise">個別</option>
+                        </Select>
+                      </Field>
+                    </div>
+                    <Field label="概要">
+                      <TextArea
+                        name="summary"
+                        defaultValue="広告媒体別に、訴求軸、根拠、NG表現、クライアント確認観点を整理するテンプレートです。"
+                      />
+                    </Field>
+                    <Field label="本文">
+                      <TextArea
+                        name="content"
+                        defaultValue="目的、ターゲット、媒体、訴求軸、禁止表現、確認事項をもとに広告文案を作成してください。断定表現や法的判断は避け、確認推奨として示してください。"
+                      />
+                    </Field>
+                    <Field label="利用ガイド" optional>
+                      <TextArea
+                        name="usageGuide"
+                        required={false}
+                        defaultValue="クライアント未公開情報や個人情報は入力しないでください。出力は人間レビュー後に利用します。"
+                      />
+                    </Field>
+                    <Field label="タグ" optional>
+                      <TextInput name="tags" required={false} defaultValue="広告文案,SNS,LP,媒体審査" />
+                    </Field>
+                    <input type="hidden" name="sourceType" value="" />
+                    <input type="hidden" name="sourceId" value="" />
+                    <Button type="submit">
+                      <Plus className="size-4" />
+                      資産を追加
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <div className="grid gap-3">
+                {marketplaceAssets.map((asset) => (
+                  <Card className="rounded-md" key={asset.id}>
+                    <CardHeader>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap gap-2">
+                            <Badge variant={asset.status === "published" ? "default" : "secondary"}>
+                              {marketplaceStatusLabel(asset.status)}
+                            </Badge>
+                            <Badge variant="outline">{marketplaceAssetTypeLabel(asset.assetType)}</Badge>
+                            <Badge variant="secondary">{marketplacePriceTierLabel(asset.priceTier)}</Badge>
+                          </div>
+                          <CardTitle className="text-base">{asset.title}</CardTitle>
+                          <CardDescription>
+                            {asset.category} / {asset.targetIndustry} / 作成者: {asset.createdBy?.name ?? "不明"}
+                          </CardDescription>
+                        </div>
+                        <div className="flex shrink-0 gap-2">
+                          {asset.status === "published" && ["prompt_template", "policy_rule", "training_course", "roadmap_item"].includes(asset.assetType) ? (
+                            <form action={installMarketplaceAsset}>
+                              <input type="hidden" name="id" value={asset.id} />
+                              <Button size="sm" type="submit" variant="outline">
+                                展開
+                              </Button>
+                            </form>
+                          ) : null}
+                          <DeleteButton kind="marketplace_asset" id={asset.id} />
+                        </div>
+                      </div>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-sm">
+                      <p>{asset.summary}</p>
+                      <pre className="whitespace-pre-wrap rounded-md bg-muted p-3 font-sans text-xs leading-5">
+                        {asset.content}
+                      </pre>
+                      {asset.usageGuide ? (
+                        <p className="rounded-md border p-3 text-xs text-muted-foreground">{asset.usageGuide}</p>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        {asset.tags
+                          .split(",")
+                          .map((tag) => tag.trim())
+                          .filter(Boolean)
+                          .map((tag) => (
+                            <Badge key={tag} variant="outline">
+                              {tag}
+                            </Badge>
+                          ))}
+                      </div>
+                      <details className="rounded-md border p-3">
+                        <summary className="cursor-pointer font-medium">資産を編集</summary>
+                        <form action={updateMarketplaceAsset} className="mt-3 grid gap-3 md:grid-cols-2">
+                          <input type="hidden" name="id" value={asset.id} />
+                          <Field label="資産種別">
+                            <Select name="assetType" defaultValue={asset.assetType}>
+                              <option value="prompt_template">プロンプトテンプレート</option>
+                              <option value="policy_rule">社内AI利用ルール</option>
+                              <option value="training_course">研修コンテンツ</option>
+                              <option value="roadmap_item">ロードマップ項目</option>
+                              <option value="checklist">チェックリスト</option>
+                            </Select>
+                          </Field>
+                          <Field label="タイトル">
+                            <TextInput name="title" defaultValue={asset.title} />
+                          </Field>
+                          <Field label="カテゴリ">
+                            <TextInput name="category" defaultValue={asset.category} />
+                          </Field>
+                          <Field label="対象業界">
+                            <TextInput name="targetIndustry" defaultValue={asset.targetIndustry} />
+                          </Field>
+                          <Field label="公開状態">
+                            <Select name="status" defaultValue={asset.status}>
+                              <option value="draft">下書き</option>
+                              <option value="published">公開中</option>
+                              <option value="archived">アーカイブ</option>
+                            </Select>
+                          </Field>
+                          <Field label="価格区分">
+                            <Select name="priceTier" defaultValue={asset.priceTier}>
+                              <option value="included">標準</option>
+                              <option value="paid">有料</option>
+                              <option value="enterprise">個別</option>
+                            </Select>
+                          </Field>
+                          <Field label="概要">
+                            <TextArea name="summary" defaultValue={asset.summary} />
+                          </Field>
+                          <Field label="本文">
+                            <TextArea name="content" defaultValue={asset.content} />
+                          </Field>
+                          <Field label="利用ガイド" optional>
+                            <TextArea name="usageGuide" required={false} defaultValue={asset.usageGuide} />
+                          </Field>
+                          <Field label="タグ" optional>
+                            <TextInput name="tags" required={false} defaultValue={asset.tags} />
+                          </Field>
+                          <input type="hidden" name="sourceType" value={asset.sourceType ?? ""} />
+                          <input type="hidden" name="sourceId" value={asset.sourceId ?? ""} />
+                          <Button className="md:col-span-2" size="sm" type="submit">
+                            保存
+                          </Button>
+                        </form>
+                      </details>
+                    </CardContent>
+                  </Card>
+                ))}
+                {marketplaceAssets.length === 0 ? (
+                  <EmptyState
+                    title="マーケットプレイス資産はまだありません"
+                    description="プロンプトテンプレート、社内ルール、研修、ロードマップを資産として登録し、広告会社向けテンプレートを蓄積してください。"
+                  />
+                ) : null}
+              </div>
+            </div>
+          </Panel>
+        ) : null}
+
         <Panel
           id="templates"
           title="プロンプトテンプレート管理"
@@ -1962,7 +3463,7 @@ export default async function Home({
               <CardContent>
                 <form action={createTraining} className="grid gap-3 md:grid-cols-3">
                   <Field label="タイトル"><TextInput name="title" /></Field>
-                  <Field label="対象ロール"><Select name="requiredFor" required={false}><option value="">全員</option><option value="ADMIN">admin</option><option value="MEMBER">member</option></Select></Field>
+                  <Field label="対象ロール"><Select name="requiredFor" required={false}><option value="">全員</option><option value="OWNER">owner</option><option value="ADMIN">admin</option><option value="MANAGER">manager</option><option value="REVIEWER">reviewer</option><option value="MEMBER">member</option><option value="VIEWER">viewer</option></Select></Field>
                   <Field label="説明"><TextArea name="description" /></Field>
                   <Button className="md:col-span-3" type="submit"><Plus className="size-4" />追加</Button>
                 </form>
@@ -2012,7 +3513,7 @@ export default async function Home({
                         <form action={updateTraining} className="mt-3 grid gap-3">
                           <input type="hidden" name="id" value={training.id} />
                           <Field label="タイトル"><TextInput name="title" defaultValue={training.title} /></Field>
-                          <Field label="対象ロール"><Select name="requiredFor" defaultValue={training.requiredFor ?? ""} required={false}><option value="">全員</option><option value="ADMIN">admin</option><option value="MEMBER">member</option></Select></Field>
+                          <Field label="対象ロール"><Select name="requiredFor" defaultValue={training.requiredFor ?? ""} required={false}><option value="">全員</option><option value="OWNER">owner</option><option value="ADMIN">admin</option><option value="MANAGER">manager</option><option value="REVIEWER">reviewer</option><option value="MEMBER">member</option><option value="VIEWER">viewer</option></Select></Field>
                           <Field label="説明"><TextArea name="description" defaultValue={training.description} /></Field>
                           <Button size="sm" type="submit">保存</Button>
                         </form>
@@ -2184,7 +3685,7 @@ export default async function Home({
                             ))}
                           </div>
                         )}
-                        {isAdmin ? (
+                        {canReview ? (
                           <form action={updateCreativeReviewStatus} className="grid gap-3 rounded-md border p-3 md:grid-cols-3">
                             <input type="hidden" name="id" value={review.id} />
                             <Field label="ステータス">
@@ -2278,7 +3779,7 @@ export default async function Home({
                       </a>
                     </Button>
                   ) : null}
-                  {isAdmin ? (
+                  {canReview ? (
                     <form action={reviewUsageRequest} className="grid gap-2 rounded-md border p-3">
                       <input type="hidden" name="id" value={request.id} />
                       <Field label="判断"><Select name="status" defaultValue={request.status}><option value="PENDING">承認待ち</option><option value="APPROVED">承認</option><option value="REJECTED">却下</option></Select></Field>
@@ -2294,7 +3795,7 @@ export default async function Home({
                 actionHref="#requests"
                 actionLabel="申請を作成"
                 className="lg:col-span-2"
-                title={isAdmin ? "AI利用申請はまだありません" : "あなたのAI利用申請はまだありません"}
+                title={canViewOrganizationActivity ? "AI利用申請はまだありません" : "あなたのAI利用申請はまだありません"}
                 description="AIツール、案件、入力データ種別、クライアント確認・法務/媒体審査・権利確認の状態を登録します。"
               />
             ) : null}
@@ -2412,18 +3913,18 @@ export default async function Home({
                 actionHref={loggableRequests.length > 0 ? "#logs" : "#requests"}
                 actionLabel={loggableRequests.length > 0 ? "ログを作成" : "先に申請する"}
                 className="lg:col-span-2"
-                title={isAdmin ? "AI利用ログはまだありません" : "あなたのAI利用ログはまだありません"}
+                title={canViewOrganizationActivity ? "AI利用ログはまだありません" : "あなたのAI利用ログはまだありません"}
                 description="承認済み申請に紐づけて、削減時間、品質、人間レビュー、リスクメモを記録します。"
               />
             ) : null}
           </div>
         </Panel>
 
-        {isAdmin ? (
+        {canViewAudit ? (
           <Panel
             id="audit"
             title="簡易監査ログ"
-            description="ログイン、申請、承認、利用ログ、ルール/ツール操作、CSV出力の履歴を確認します。"
+            description="ログイン、申請、承認、利用ログ、ルール/ツール操作、CSV出力の履歴と変更前後のデータを確認します。"
             icon={<History className="size-4" aria-hidden="true" />}
           >
             <Card className="rounded-md">
@@ -2432,14 +3933,17 @@ export default async function Home({
                 <CardDescription>最新80件を表示します。</CardDescription>
               </CardHeader>
               <CardContent className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-left text-sm">
+                <table className="w-full min-w-[1180px] text-left text-sm">
                   <thead className="border-b text-muted-foreground">
                     <tr>
                       <th className="py-2 pr-4 font-medium">日時</th>
                       <th className="py-2 pr-4 font-medium">ユーザー</th>
                       <th className="py-2 pr-4 font-medium">アクション</th>
                       <th className="py-2 pr-4 font-medium">対象</th>
+                      <th className="py-2 pr-4 font-medium">IP</th>
+                      <th className="py-2 pr-4 font-medium">User-Agent</th>
                       <th className="py-2 pr-4 font-medium">詳細</th>
+                      <th className="py-2 pr-4 font-medium">変更前/後</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
@@ -2449,7 +3953,14 @@ export default async function Home({
                         <td className="py-2 pr-4 whitespace-nowrap">{auditLog.user?.name ?? "-"}</td>
                         <td className="py-2 pr-4 whitespace-nowrap">{auditLog.action}</td>
                         <td className="py-2 pr-4 whitespace-nowrap">{auditLog.resourceType}</td>
+                        <td className="py-2 pr-4 whitespace-nowrap">{auditLog.ipAddress ?? "-"}</td>
+                        <td className="max-w-64 py-2 pr-4">
+                          <span className="line-clamp-2">{auditLog.userAgent ?? "-"}</span>
+                        </td>
                         <td className="py-2 pr-4">{auditLog.detail}</td>
+                        <td className="py-2 pr-4">
+                          <AuditDataDetails beforeData={auditLog.beforeData} afterData={auditLog.afterData} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
