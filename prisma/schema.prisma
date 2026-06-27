@@ -43,6 +43,9 @@ model Organization {
   id                  String              @id @default(cuid())
   name                String
   industry            String
+  dataRetentionDays   Int                 @default(1095)
+  securityContactEmail String?
+  securityNotes       String?
   createdAt           DateTime            @default(now())
   updatedAt           DateTime            @updatedAt
   users               User[]
@@ -125,6 +128,8 @@ model OrganizationSubscription {
   currentPeriodStart   DateTime?
   currentPeriodEnd     DateTime?
   nextBillingAmount    Int          @default(0)
+  paymentMethod        String       @default("manual_invoice")
+  billingContactEmail  String?
   externalCustomerId   String?
   externalSubscriptionId String?
   notes                String       @default("")

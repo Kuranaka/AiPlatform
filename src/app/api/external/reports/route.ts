@@ -3,6 +3,14 @@ import { NextResponse } from "next/server";
 import { requireExternalApiKey } from "@/lib/external-api";
 import { prisma } from "@/lib/prisma";
 
+function auditData(value: unknown) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function requestIp(request: Request) {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip");
+}
+
 function serializeSnapshot(snapshot: {
   id: string;
   title: string;
@@ -55,6 +63,23 @@ export async function GET(request: Request) {
     },
     orderBy: { createdAt: "desc" },
     take: limit,
+  });
+  await prisma.auditLog.create({
+    data: {
+      organizationId: auth.key.organizationId,
+      action: "EXTERNAL_REPORTS_LISTED",
+      resourceType: "external_api",
+      resourceId: auth.key.id,
+      detail: `${auth.key.name} で共有レポート一覧APIを参照しました。`,
+      afterData: auditData({
+        apiKeyId: auth.key.id,
+        keyPrefix: auth.key.keyPrefix,
+        limit,
+        resultCount: snapshots.length,
+      }),
+      ipAddress: requestIp(request),
+      userAgent: request.headers.get("user-agent"),
+    },
   });
 
   return NextResponse.json({

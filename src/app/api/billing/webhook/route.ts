@@ -303,6 +303,7 @@ export async function POST(request: Request) {
         currentPeriodStart: parseDate(payload.currentPeriodStart) ?? subscription.currentPeriodStart,
         currentPeriodEnd: parseDate(payload.currentPeriodEnd) ?? subscription.currentPeriodEnd,
         nextBillingAmount: amount,
+        paymentMethod: provider === "stripe" ? "stripe" : subscription.paymentMethod,
         externalCustomerId: payload.customerId ?? subscription.externalCustomerId,
         externalSubscriptionId: payload.subscriptionId ?? subscription.externalSubscriptionId,
         notes: `${provider} webhook ${payload.type} を反映しました。`,

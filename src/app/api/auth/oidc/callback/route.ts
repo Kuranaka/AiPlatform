@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-import { Role } from "@prisma/client";
+import { Role, type SsoSetting } from "@prisma/client";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
@@ -140,6 +140,10 @@ function emailDomain(email: string) {
   return email.split("@").at(1)?.toLowerCase() ?? "";
 }
 
+function optionalEmailDomain(email?: string) {
+  return email ? emailDomain(email) : null;
+}
+
 async function oidcConfiguration(issuer: string) {
   const issuerUrl = issuer.replace(/\/$/, "");
   const response = await fetch(`${issuerUrl}/.well-known/openid-configuration`, { cache: "no-store" });
@@ -163,6 +167,45 @@ async function userInfo(endpoint: string, accessToken: string) {
   return (await response.json()) as OidcClaims;
 }
 
+function requestIp(request: Request) {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip");
+}
+
+function auditData(value: unknown) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function writeSsoLoginFailure({
+  request,
+  setting,
+  reason,
+  emailDomain,
+}: {
+  request: Request;
+  setting: SsoSetting;
+  reason: string;
+  emailDomain?: string | null;
+}) {
+  await prisma.auditLog.create({
+    data: {
+      organizationId: setting.organizationId,
+      action: "SSO_LOGIN_FAILED",
+      resourceType: "session",
+      resourceId: setting.id,
+      detail: `${setting.name} のSSOログインに失敗しました。`,
+      ipAddress: requestIp(request),
+      userAgent: request.headers.get("user-agent"),
+      afterData: auditData({
+        settingId: setting.id,
+        providerType: setting.providerType,
+        domain: setting.domain,
+        reason,
+        emailDomain,
+      }),
+    },
+  });
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
@@ -182,17 +225,25 @@ export async function GET(request: Request) {
 
   const setting = await prisma.ssoSetting.findUnique({ where: { id: state.settingId } });
   if (!setting || !setting.enabled || setting.providerType !== "oidc" || !setting.issuer || !setting.clientId) {
+    if (setting) {
+      await writeSsoLoginFailure({ request, setting, reason: "not_configured" });
+    }
     return failure("not_configured");
   }
 
+  const failureWithAudit = async (reason: string, emailDomain?: string | null) => {
+    await writeSsoLoginFailure({ request, setting, reason, emailDomain });
+    return failure(reason);
+  };
+
   const discovery = await oidcConfiguration(setting.issuer).catch(() => null);
   if (!discovery?.token_endpoint || !discovery.jwks_uri) {
-    return failure("not_configured");
+    return failureWithAudit("not_configured");
   }
 
   const clientSecret = setting.secretRef ? process.env[setting.secretRef] : undefined;
   if (setting.secretRef && !clientSecret) {
-    return failure("missing_secret");
+    return failureWithAudit("missing_secret");
   }
 
   const body = new URLSearchParams({
@@ -213,12 +264,12 @@ export async function GET(request: Request) {
     cache: "no-store",
   });
   if (!tokenResponse.ok) {
-    return failure("token");
+    return failureWithAudit("token");
   }
 
   const token = (await tokenResponse.json()) as OidcTokenResponse;
   if (!token.id_token) {
-    return failure("id_token");
+    return failureWithAudit("id_token");
   }
 
   const issuer = discovery.issuer ?? setting.issuer.replace(/\/$/, "");
@@ -226,26 +277,26 @@ export async function GET(request: Request) {
     () => null,
   );
   if (!idTokenClaims) {
-    return failure("id_token");
+    return failureWithAudit("id_token");
   }
 
   if (idTokenClaims.nonce !== state.nonce) {
-    return failure("nonce");
+    return failureWithAudit("nonce");
   }
 
   if (!discovery.userinfo_endpoint || !token.access_token) {
-    return failure("userinfo");
+    return failureWithAudit("userinfo");
   }
 
   const profile = await userInfo(discovery.userinfo_endpoint, token.access_token);
   if (profile.email_verified === false || idTokenClaims.email_verified === false) {
-    return failure("email_unverified");
+    return failureWithAudit("email_unverified", optionalEmailDomain(profile.email || idTokenClaims.email));
   }
 
   const email = (profile.email || idTokenClaims.email)?.trim().toLowerCase();
 
   if (!email || emailDomain(email) !== setting.domain.toLowerCase()) {
-    return failure("domain");
+    return failureWithAudit("domain", optionalEmailDomain(email));
   }
 
   const name = profile.name?.trim() || email.split("@")[0] || "SSOユーザー";
@@ -264,7 +315,7 @@ export async function GET(request: Request) {
     }));
 
   if (user.organizationId !== setting.organizationId) {
-    return failure("organization");
+    return failureWithAudit("organization", optionalEmailDomain(email));
   }
 
   await prisma.auditLog.create({

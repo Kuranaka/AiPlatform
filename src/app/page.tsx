@@ -56,7 +56,9 @@ import {
   reviewUsageRequest,
   updateApiKey,
   updateNotificationChannel,
+  updateOrganizationSettings,
   updateOrganizationSubscription,
+  updateReportSnapshotStatus,
   updateCreativeReviewStatus,
   updateImplementationPackage,
   updateImplementationTask,
@@ -335,6 +337,16 @@ function subscriptionStatusLabel(value: string) {
   return labelMap[value] ?? value;
 }
 
+function paymentMethodLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    stripe: "Stripe",
+    manual_invoice: "請求書払い",
+    bank_transfer: "銀行振込",
+    other: "その他",
+  };
+  return labelMap[value] ?? value;
+}
+
 function subscriptionStatusClass(value: string) {
   if (value === "active") return "border-green-200 bg-green-50 text-green-800";
   if (value === "trialing") return "border-blue-200 bg-blue-50 text-blue-800";
@@ -385,6 +397,14 @@ function apiKeyStatusLabel(value: string) {
     active: "有効",
     disabled: "無効",
     expired: "期限切れ",
+  };
+  return labelMap[value] ?? value;
+}
+
+function reportSnapshotStatusLabel(value: string) {
+  const labelMap: Record<string, string> = {
+    published: "公開中",
+    expired: "失効",
   };
   return labelMap[value] ?? value;
 }
@@ -1189,6 +1209,7 @@ export default async function Home({
               { href: "#notifications", label: unreadNotifications > 0 ? `通知 ${unreadNotifications}` : "通知" },
               { href: "#notification-channels", label: "外部通知", requiresManage: true },
               { href: "#security-integrations", label: "SSO/API", requiresManage: true },
+              { href: "#organization-settings", label: "組織設定", requiresManage: true },
               { href: "#implementation-packages", label: "導入支援", requiresManage: true },
               { href: "#setup", label: "セットアップ", requiresManage: true },
               { href: "#billing", label: "契約", requiresManage: true },
@@ -1334,7 +1355,7 @@ export default async function Home({
                     <Field label="secretRef" optional hint="Webhook系は必須。環境変数名のみ">
                       <TextInput name="secretRef" required={false} defaultValue="SLACK_AI_GOVERNANCE_WEBHOOK" />
                     </Field>
-                    <Field label="対象イベント" hint="all またはカンマ区切り。例: usage_request_created,creative_review_human_review_recommended">
+                    <Field label="対象イベント" hint="all またはカンマ区切り。例: usage_log_high_risk_created,monthly_report_created">
                       <TextInput name="eventTypes" defaultValue="all" />
                     </Field>
                     <label className="flex items-center gap-2 pt-6 text-sm font-medium">
@@ -1443,7 +1464,7 @@ export default async function Home({
                         </Field>
                         <Field label="送信先"><TextInput name="target" defaultValue={channel.target} /></Field>
                         <Field label="secretRef" optional hint="Webhook系は必須。環境変数名のみ"><TextInput name="secretRef" required={false} defaultValue={channel.secretRef} /></Field>
-                        <Field label="対象イベント" hint="all または実装済みイベント名のカンマ区切り"><TextInput name="eventTypes" defaultValue={channel.eventTypes} /></Field>
+                        <Field label="対象イベント" hint="all または実装済みイベント名のカンマ区切り。例: usage_log_human_review_missing,monthly_report_created"><TextInput name="eventTypes" defaultValue={channel.eventTypes} /></Field>
                         <label className="flex items-center gap-2 text-sm font-medium">
                           <input name="enabled" defaultChecked={channel.enabled} type="checkbox" />
                           有効化する
@@ -1468,9 +1489,60 @@ export default async function Home({
 
         {isAdmin ? (
           <Panel
+            id="organization-settings"
+            title="組織設定"
+            description="本番運用に向けたデータ保持期間、セキュリティ連絡先、運用メモを管理します。自動削除やDLP監視ではなく、保持方針の台帳として扱います。"
+            icon={<ShieldCheck className="size-4" aria-hidden="true" />}
+          >
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle>データ保持・連絡先</CardTitle>
+                <CardDescription>
+                  AI利用申請、利用ログ、広告表現チェック、監査ログ、共有レポートなどの保持目安を組織単位で残します。
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form action={updateOrganizationSettings} className="grid gap-3 md:grid-cols-2">
+                  <Field label="データ保持期間（日）" hint="30〜3650日の範囲で指定してください。">
+                    <TextInput
+                      name="dataRetentionDays"
+                      type="number"
+                      min={30}
+                      max={3650}
+                      defaultValue={user.organization.dataRetentionDays}
+                    />
+                  </Field>
+                  <Field label="セキュリティ連絡先メール" optional>
+                    <TextInput
+                      name="securityContactEmail"
+                      type="email"
+                      required={false}
+                      defaultValue={user.organization.securityContactEmail}
+                    />
+                  </Field>
+                  <Field label="運用メモ" optional>
+                    <TextArea
+                      name="securityNotes"
+                      required={false}
+                      defaultValue={user.organization.securityNotes}
+                      placeholder="例: 共有レポートは原則90日で失効、監査ログは3年保持。"
+                    />
+                  </Field>
+                  <Button className="md:col-span-2" type="submit">
+                    <ShieldCheck className="size-4" />
+                    組織設定を保存
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </Panel>
+        ) : null}
+
+        {isAdmin ? (
+          <Panel
             id="security-integrations"
             title="SSO / 外部APIキー"
-            description="本番運用に向けた認証・外部連携の管理です。OIDC SSOログインと read:reports スコープの外部APIで共有レポートを取得できます。SAMLは設定台帳です。"
+            description="本番運用に向けた認証・外部連携の管理です。OIDC SSOログインと、共有レポート・クライアント/案件・テンプレート・資産カタログ・AI利用申請・利用ログ・広告表現チェックの外部APIを利用できます。SAMLは設定台帳です。"
             icon={<KeyRound className="size-4" aria-hidden="true" />}
           >
             <div className="grid gap-3 xl:grid-cols-2">
@@ -1552,8 +1624,8 @@ export default async function Home({
                         <option value="disabled">無効</option>
                       </Select>
                     </Field>
-                    <Field label="スコープ" hint="MVPでは read:reports のみ利用できます">
-                      <TextInput name="scopes" defaultValue="read:reports" />
+                    <Field label="スコープ" hint="利用可能: read:reports, read:clients, read:tools, read:policies, read:templates, read:marketplace_assets, read:training, read:requests, read:usage_logs, read:metrics, read:audit_logs, read:billing, read:creative_reviews, write:requests, write:usage_logs, write:creative_reviews, write:training_completions, write:marketplace_installs">
+                      <TextInput name="scopes" defaultValue="read:reports,read:clients,read:tools,read:policies,read:templates,read:marketplace_assets,read:training,read:requests,read:usage_logs,read:metrics,read:audit_logs,read:billing,read:creative_reviews,write:requests,write:usage_logs,write:creative_reviews,write:training_completions,write:marketplace_installs" />
                     </Field>
                     <Field label="有効期限" optional>
                       <TextInput name="expiresAt" type="date" required={false} />
@@ -1689,7 +1761,7 @@ export default async function Home({
                               <option value="expired">期限切れ</option>
                             </Select>
                           </Field>
-                          <Field label="スコープ"><TextInput name="scopes" defaultValue={key.scopes} /></Field>
+                          <Field label="スコープ" hint="利用可能: read:reports, read:clients, read:tools, read:policies, read:templates, read:marketplace_assets, read:training, read:requests, read:usage_logs, read:metrics, read:audit_logs, read:billing, read:creative_reviews, write:requests, write:usage_logs, write:creative_reviews, write:training_completions, write:marketplace_installs"><TextInput name="scopes" defaultValue={key.scopes} /></Field>
                           <Field label="有効期限" optional>
                             <TextInput name="expiresAt" type="date" required={false} defaultValue={dateInput(key.expiresAt)} />
                           </Field>
@@ -1702,7 +1774,7 @@ export default async function Home({
                 {apiKeys.length === 0 ? (
                   <EmptyState
                     title="外部APIキーはまだありません"
-                    description="read:reports スコープのAPIキーを作成すると、共有レポート一覧と単体取得APIを利用できます。"
+                    description="APIキーを作成すると、共有レポート、クライアント/案件、AIツール、社内ルール、プロンプトテンプレート、資産カタログ、研修、AI利用申請、利用ログ、KPI、監査ログ、契約/請求、広告表現チェックの参照や、外部システムからの申請作成・利用ログ登録・広告表現チェック作成・研修完了同期・公開資産展開を利用できます。"
                   />
                 ) : null}
               </div>
@@ -2066,6 +2138,8 @@ export default async function Home({
                     <div className="grid gap-2 text-muted-foreground sm:grid-cols-2">
                       <p>トライアル終了: {formatDate(subscription.trialEndsAt)}</p>
                       <p>契約期間: {formatDate(subscription.currentPeriodStart)} - {formatDate(subscription.currentPeriodEnd)}</p>
+                      <p>支払方法: {paymentMethodLabel(subscription.paymentMethod)}</p>
+                      <p>請求連絡先: {subscription.billingContactEmail ?? "未設定"}</p>
                       <p>Customer ID: {subscription.externalCustomerId ?? "未接続"}</p>
                       <p>Subscription ID: {subscription.externalSubscriptionId ?? "未接続"}</p>
                     </div>
@@ -2133,6 +2207,17 @@ export default async function Home({
                       </Field>
                       <Field label="次回請求予定額">
                         <TextInput name="nextBillingAmount" type="number" min={0} defaultValue={subscription.nextBillingAmount} />
+                      </Field>
+                      <Field label="支払方法">
+                        <Select name="paymentMethod" defaultValue={subscription.paymentMethod}>
+                          <option value="stripe">Stripe</option>
+                          <option value="manual_invoice">請求書払い</option>
+                          <option value="bank_transfer">銀行振込</option>
+                          <option value="other">その他</option>
+                        </Select>
+                      </Field>
+                      <Field label="請求連絡先メール" optional>
+                        <TextInput name="billingContactEmail" type="email" required={false} defaultValue={subscription.billingContactEmail} />
                       </Field>
                       <Field label="トライアル終了日" optional>
                         <TextInput name="trialEndsAt" type="date" required={false} defaultValue={dateInput(subscription.trialEndsAt)} />
@@ -2234,6 +2319,9 @@ export default async function Home({
             <CsvLink href="/api/export/usage-logs" label="利用ログCSV" />
             <CsvLink href="/api/export/usage-requests" label="申請CSV" />
             <CsvLink href="/api/export/effectiveness" label="効果測定CSV" />
+            <CsvLink href="/api/export/audit-logs" label="監査ログCSV" />
+            <CsvLink href="/api/export/notification-deliveries" label="通知送信ログCSV" />
+            <CsvLink href="/api/export/billing-events" label="決済イベントCSV" />
           </div>
         ) : null}
 
@@ -2480,6 +2568,14 @@ export default async function Home({
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <p className="font-medium">{snapshot.title}</p>
+                          <div className="mt-1 flex flex-wrap gap-2">
+                            <Badge variant={snapshot.status === "published" ? "default" : "secondary"}>
+                              {reportSnapshotStatusLabel(snapshot.status)}
+                            </Badge>
+                            {snapshot.expiresAt && snapshot.expiresAt < new Date() ? (
+                              <Badge variant="secondary">期限切れ</Badge>
+                            ) : null}
+                          </div>
                           <p className="text-xs text-muted-foreground">
                             {formatDate(snapshot.periodStart)} - {formatDate(snapshot.periodEnd)} / 作成者:{" "}
                             {snapshot.createdBy?.name ?? "不明"} / 期限: {formatDate(snapshot.expiresAt)}
@@ -2506,7 +2602,20 @@ export default async function Home({
                             PDFをダウンロード
                           </a>
                         </div>
-                        <DeleteButton kind="report_snapshot" id={snapshot.id} />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <form action={updateReportSnapshotStatus}>
+                            <input type="hidden" name="id" value={snapshot.id} />
+                            <input
+                              type="hidden"
+                              name="status"
+                              value={snapshot.status === "published" ? "expired" : "published"}
+                            />
+                            <Button size="sm" type="submit" variant="outline">
+                              {snapshot.status === "published" ? "失効" : "再公開"}
+                            </Button>
+                          </form>
+                          <DeleteButton kind="report_snapshot" id={snapshot.id} />
+                        </div>
                       </div>
                     </div>
                   ))}

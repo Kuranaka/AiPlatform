@@ -20,7 +20,12 @@ export default async function LoginPage({
   const ssoSettings = await prisma.ssoSetting.findMany({
     where: { enabled: true, providerType: "oidc" },
     orderBy: [{ domain: "asc" }, { name: "asc" }],
-    select: { id: true, name: true, domain: true },
+    select: { id: true, name: true, domain: true, issuer: true },
+  });
+  const googleSsoSettings = ssoSettings.filter((setting) => {
+    const name = setting.name.toLowerCase();
+    const issuer = setting.issuer?.toLowerCase() ?? "";
+    return name.includes("google") || issuer === "https://accounts.google.com" || issuer.includes("accounts.google.com");
   });
 
   return (
@@ -83,6 +88,13 @@ export default async function LoginPage({
             <div className="mt-5 space-y-2 border-t pt-5">
               <p className="text-sm font-medium">SSOでログイン</p>
               <div className="grid gap-2">
+                {googleSsoSettings.map((setting) => (
+                  <Button asChild key={`google-${setting.id}`} variant="outline">
+                    <a href={`/api/auth/google/start?settingId=${setting.id}`}>
+                      Googleでログイン / {setting.domain}
+                    </a>
+                  </Button>
+                ))}
                 {ssoSettings.map((setting) => (
                   <Button asChild key={setting.id} variant="outline">
                     <a href={`/api/auth/oidc/start?settingId=${setting.id}`}>

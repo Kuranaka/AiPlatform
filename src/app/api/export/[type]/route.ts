@@ -178,5 +178,122 @@ export async function GET(
     );
   }
 
+  if (type === "audit-logs") {
+    const auditLogs = await prisma.auditLog.findMany({
+      where: orgWhere,
+      include: { user: true },
+      orderBy: { createdAt: "desc" },
+    });
+    await recordCsvExport(user, type, request);
+    return csvResponse(
+      "audit-logs.csv",
+      toCsv(
+        [
+          "日時",
+          "ユーザー",
+          "アクション",
+          "リソース種別",
+          "リソースID",
+          "IPアドレス",
+          "User-Agent",
+          "詳細",
+          "変更前JSON",
+          "変更後JSON",
+        ],
+        auditLogs.map((auditLog) => [
+          auditLog.createdAt,
+          auditLog.user?.name,
+          auditLog.action,
+          auditLog.resourceType,
+          auditLog.resourceId,
+          auditLog.ipAddress,
+          auditLog.userAgent,
+          auditLog.detail,
+          auditLog.beforeData ? JSON.stringify(auditLog.beforeData) : "",
+          auditLog.afterData ? JSON.stringify(auditLog.afterData) : "",
+        ]),
+      ),
+    );
+  }
+
+  if (type === "notification-deliveries") {
+    const deliveries = await prisma.notificationDelivery.findMany({
+      where: orgWhere,
+      include: { notification: true, notificationChannel: true },
+      orderBy: { createdAt: "desc" },
+    });
+    await recordCsvExport(user, type, request);
+    return csvResponse(
+      "notification-deliveries.csv",
+      toCsv(
+        [
+          "作成日時",
+          "キュー日時",
+          "送信日時",
+          "チャネル名",
+          "チャネル種別",
+          "ステータス",
+          "通知タイトル",
+          "通知本文",
+          "エラー",
+          "payload JSON",
+        ],
+        deliveries.map((delivery) => [
+          delivery.createdAt,
+          delivery.queuedAt,
+          delivery.deliveredAt,
+          delivery.notificationChannel.name,
+          delivery.channelType,
+          delivery.status,
+          delivery.notification?.title,
+          delivery.notification?.body,
+          delivery.errorMessage,
+          delivery.payload ? JSON.stringify(delivery.payload) : "",
+        ]),
+      ),
+    );
+  }
+
+  if (type === "billing-events") {
+    const events = await prisma.billingEvent.findMany({
+      where: orgWhere,
+      orderBy: { createdAt: "desc" },
+    });
+    await recordCsvExport(user, type, request);
+    return csvResponse(
+      "billing-events.csv",
+      toCsv(
+        [
+          "受信日時",
+          "処理日時",
+          "provider",
+          "externalEventId",
+          "eventType",
+          "ステータス",
+          "externalCustomerId",
+          "externalSubscriptionId",
+          "金額",
+          "通貨",
+          "エラー",
+          "payload JSON",
+        ],
+        events.map((event) => [
+          event.createdAt,
+          event.processedAt,
+          event.provider,
+          event.externalEventId,
+          event.eventType,
+          event.status,
+          event.externalCustomerId,
+          event.externalSubscriptionId,
+          event.amount,
+          event.currency,
+          event.errorMessage,
+          JSON.stringify(event.payload),
+        ]),
+      ),
+    );
+  }
+
   return NextResponse.json({ ok: false, message: "Unknown export type" }, { status: 404 });
 }

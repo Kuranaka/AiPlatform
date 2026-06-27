@@ -85,6 +85,10 @@ async function main() {
     data: {
       name: "Blue Orbit Agency",
       industry: "総合広告会社",
+      dataRetentionDays: 1095,
+      securityContactEmail: "security@example.com",
+      securityNotes:
+        "AI利用申請、利用ログ、広告表現チェック、監査ログ、共有レポートの保持目安を3年に設定しています。削除自動化は運用ジョブ側で管理します。",
     },
   });
 
@@ -110,7 +114,9 @@ async function main() {
       currentPeriodStart: new Date("2026-06-21"),
       currentPeriodEnd: new Date("2026-07-21"),
       nextBillingAmount: 0,
-      notes: "本番ADRの課金管理に向けたトライアル契約データです。外部決済連携は未接続です。",
+      paymentMethod: "manual_invoice",
+      billingContactEmail: "billing@example.com",
+      notes: "本番ADRの課金管理に向けたトライアル契約データです。Stripe Checkout / Customer Portal とWebhook連携の検証に使えます。",
     },
   });
 
@@ -177,7 +183,7 @@ async function main() {
         channelType: "email",
         enabled: false,
         target: "admin@example.com",
-        eventTypes: "usage_request_created,usage_request_reviewed,creative_review_human_review_recommended",
+        eventTypes: "usage_request_created,usage_request_reviewed,usage_log_high_risk_created,usage_log_human_review_missing,training_completion_pending,creative_review_human_review_recommended,monthly_report_created",
         notes: "SMTP環境変数を設定すると送信できます。SMTPパスワードを個別管理する場合はsecretRefで参照します。",
       },
       {
@@ -187,7 +193,7 @@ async function main() {
         enabled: false,
         target: "#ai-governance",
         secretRef: "SLACK_AI_GOVERNANCE_WEBHOOK",
-        eventTypes: "usage_request_created,creative_review_human_review_recommended",
+        eventTypes: "usage_request_created,usage_log_high_risk_created,creative_review_human_review_recommended",
         notes: "Webhook URLは環境変数やシークレット管理に置く想定です。",
       },
       {
@@ -197,8 +203,8 @@ async function main() {
         enabled: false,
         target: "room:example",
         secretRef: "CHATWORK_AI_ROOM_TOKEN",
-        eventTypes: "usage_request_created,usage_request_reviewed",
-        notes: "Chatwork API連携は本番拡張です。",
+        eventTypes: "usage_request_created,usage_request_reviewed,training_completion_pending",
+        notes: "secretRefに対応する環境変数URLへPOSTする通知ジョブで送信できます。",
       },
       {
         organizationId: org.id,
@@ -207,8 +213,8 @@ async function main() {
         enabled: false,
         target: "channel:example",
         secretRef: "TEAMS_AI_ENABLEMENT_WEBHOOK",
-        eventTypes: "creative_review_human_review_recommended,creative_review_status_updated",
-        notes: "Teams Webhook連携は本番拡張です。",
+        eventTypes: "usage_log_human_review_missing,creative_review_human_review_recommended,creative_review_status_updated",
+        notes: "secretRefに対応する環境変数URLへPOSTする通知ジョブで送信できます。",
       },
     ],
   });
@@ -227,7 +233,7 @@ async function main() {
         clientId: "GOOGLE_WORKSPACE_CLIENT_ID",
         secretRef: "GOOGLE_WORKSPACE_CLIENT_SECRET",
         allowedRoles: "MEMBER",
-        notes: "本番拡張用のOIDC設定。クライアントシークレットはsecretRefで参照します。",
+        notes: "OIDCログイン用の設定。クライアントシークレットはsecretRefで参照します。",
       },
       {
         organizationId: org.id,
@@ -240,7 +246,7 @@ async function main() {
         ssoUrl: "https://login.microsoftonline.com/example/saml2",
         certificateRef: "ENTRA_ID_SAML_CERT",
         allowedRoles: "MEMBER",
-        notes: "本番拡張用のSAML設定。証明書はcertificateRefで参照します。",
+        notes: "SAMLは設定台帳として管理します。証明書はcertificateRefで参照します。",
       },
     ],
   });

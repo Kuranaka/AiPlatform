@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { buildReportPdf } from "@/lib/report-pdf";
 import { prisma } from "@/lib/prisma";
+import { writePublicReportAuditLog } from "@/lib/report-audit";
 import { reportAccessGrantCookieName, verifyReportAccessGrant } from "@/lib/report-access";
 
 type ReportMetricValue = string | number | boolean | null | undefined;
@@ -69,6 +70,11 @@ export async function GET(
   if (!accessGranted) {
     return NextResponse.json({ ok: false, message: "Access code is required" }, { status: 403 });
   }
+  await writePublicReportAuditLog({
+    snapshot,
+    headers: request.headers,
+    action: "PUBLIC_REPORT_PDF_DOWNLOADED",
+  });
 
   const pdf = buildReportPdf({
     title: snapshot.title,

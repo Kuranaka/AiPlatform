@@ -28,6 +28,18 @@ viewer@example.com / password
 | member | 自分の申請作成、自分の利用ログ作成/編集、ルール/ツール/テンプレート/研修の閲覧、研修ステータス更新 |
 | viewer | 公開済みのルール、ツール、テンプレート、研修、案件情報の閲覧 |
 
+## 組織設定
+
+owner/adminは「組織設定」セクションで、データ保持期間、セキュリティ連絡先メール、運用メモを管理できます。
+
+- データ保持期間は30日から3650日の範囲で入力します。
+- セキュリティ連絡先メールはメール形式で検証されます。
+- 運用メモには、共有レポートの失効目安、監査ログの保持方針、クライアント確認時の連絡先などを残せます。
+
+この設定は保持方針を組織単位で記録するための台帳です。DLP、Shadow AI検知、ページ本文やプロンプト本文の常時監視は行いません。変更内容は監査ログに記録されます。
+
+`NOTIFICATION_DISPATCH_SECRET` を設定すると、cronやジョブワーカーから `POST /api/reports/retention/expire` を実行できます。期限切れ、または組織設定の保持日数を超えた公開レポートを `expired` にして、共有URL/PDF/APIで閲覧できない状態にします。この処理は共有レポートの失効であり、利用ログや監査ログを物理削除しません。
+
 ## 通知
 
 画面上部のナビゲーションから「通知」を開くと、自分宛の更新を確認できます。
@@ -63,6 +75,8 @@ owner/adminは「外部通知設定」セクションで、通知先チャネル
 - 有効/無効
 - メモ
 
+対象イベントには、`usage_request_created`、`usage_request_reviewed`、`usage_log_high_risk_created`、`usage_log_human_review_missing`、`training_completion_pending`、`creative_review_human_review_recommended`、`creative_review_status_updated`、`monthly_report_created` を指定できます。`all` を指定すると、すべての通知イベントを送信対象にできます。
+
 Webhook URLやAPIトークンはDBに直接保存せず、環境変数名やシークレット名を `secretRef` として登録します。Slack、Chatwork、Teams、Webhookでは `secretRef` が必須です。
 有効なチャネルがある状態でアプリ内通知が作成されると、送信予定ログに `送信待ち` として記録されます。
 メールはSMTP環境変数を設定すると送信できます。`SMTP_HOST`、`SMTP_PORT`、`SMTP_FROM` を設定し、認証が必要な場合は `SMTP_USER` と `SMTP_PASS` を設定します。チャネルの `secretRef` に環境変数名を入れると、`SMTP_PASS` の代わりにその環境変数をSMTPパスワードとして参照できます。
@@ -94,7 +108,9 @@ SSO設定で管理できる項目:
 - 有効期限
 - 作成者、作成日、最終利用日
 
-クライアントシークレット、証明書本文、APIキー本文はDBに直接保存しません。`secretRef` / `certificateRef` には環境変数名またはシークレット名だけを登録し、URLや秘密値本文は入れないでください。許可ロールには実在するロール名だけを指定できます。OIDCはログイン画面からPKCE S256付きで認証を開始でき、コールバックでIDトークン署名、issuer、audience、期限、nonce、未検証メールを確認したうえで既存ユーザー照合または対象ドメインのユーザー作成を行います。`SSO必須化` を有効にしたドメインでは、メール/パスワードログインではなくSSOログインへ誘導されます。
+クライアントシークレット、証明書本文、APIキー本文はDBに直接保存しません。`secretRef` / `certificateRef` には環境変数名またはシークレット名だけを登録し、URLや秘密値本文は入れないでください。許可ロールには実在するロール名だけを指定できます。OIDCはログイン画面からPKCE S256付きで認証を開始でき、コールバックでIDトークン署名、issuer、audience、期限、nonce、未検証メールを確認したうえで既存ユーザー照合または対象ドメインのユーザー作成を行います。Google Workspace向け設定は `/api/auth/google/start` からも同じOIDC検証フローへ進めます。`SSO必須化` を有効にしたドメインでは、メール/パスワードログインではなくSSOログインへ誘導されます。
+
+ログイン成功、既存ユーザーのメール/パスワードログイン失敗、設定が特定できるSSOログイン失敗は監査ログに記録されます。パスワード、OIDCコード、IDトークン、アクセストークン、クライアントシークレット本文は記録されません。
 
 SAML認証フローは今後の本番拡張です。
 
@@ -102,7 +118,9 @@ SAML認証フローは今後の本番拡張です。
 空欄で作成した場合は内部生成され、作成完了画面で一度だけ表示されます。閉じる前に安全なパスワード管理ツールへ保存してください。
 作成完了画面では、ブラウザのコピー操作でキー本文を保存してください。秘密値を扱うため、この画面ではスクリプト実行を制限しています。
 
-`read:reports` スコープのAPIキーでは、共有レポートを外部システムから取得できます。MVPでは外部APIのスコープは `read:reports` のみです。
+外部APIキーでは、スコープに応じて外部システムから情報を参照・登録できます。`read:reports` は共有レポート、`read:clients` はクライアント/案件、`read:tools` はAIツール台帳、`read:policies` は社内AI利用ルール、`read:templates` はプロンプトテンプレート、`read:marketplace_assets` は組織内資産カタログ、`read:training` は研修と完了状況、`read:requests` はAI利用申請ステータス、`read:usage_logs` はAI利用ログ、`read:metrics` はAI活用KPI、`read:audit_logs` は監査ログ、`read:billing` は契約/請求状態、`read:creative_reviews` は広告表現チェックを取得できます。`write:requests` はAI利用申請作成、`write:usage_logs` はAI利用ログ登録、`write:creative_reviews` は広告表現チェック作成、`write:training_completions` は研修完了同期、`write:marketplace_installs` は公開済み資産の展開に使います。申請者/利用者、AIツール、案件、テンプレート、承認済み申請、クライアント、研修対象ユーザー、資産はAPIキーと同じ組織内に限定されます。外部APIで参照・作成・同期・展開した場合、APIキーprefix、対象リソース、IP/User-Agentが監査ログに記録されます。申請作成、レビュー対象ログ、広告表現チェックは既存の通知キューにも載ります。広告表現チェックAPIも法的判断を行うものではありません。最終判断は専門担当者が行ってください。APIキー本文は記録しません。
+
+`NOTIFICATION_DISPATCH_SECRET` を設定すると、cronやジョブワーカーから `POST /api/api-keys/expire` を実行できます。有効期限を過ぎた `active` APIキーを `expired` に更新し、監査ログへ記録します。期限切れキーが外部APIで使われた場合も、リクエストを拒否したうえで `expired` に同期して監査ログへ記録します。`dryRun: true` を指定すると候補だけを返し、実際には更新しません。APIキー本文はこの処理でも読み取り・保存しません。
 
 ```bash
 curl -H "Authorization: Bearer aip_xxxxxxxxxxxxxxxxxxxxxxxx" http://localhost:3000/api/external/reports
@@ -190,7 +208,7 @@ owner/adminは「契約 / プラン管理」セクションで、組織の契約
 
 この機能は本番ADRの課金管理に向けた土台です。`STRIPE_SECRET_KEY` と `STRIPE_PRICE_STANDARD` などのPrice IDを設定すると、管理画面からStripe Checkoutへ遷移できます。Stripe Customer IDが契約情報に登録されている場合は、Customer Portalも開けます。
 
-手動更新では、契約ステータスは画面の選択肢に限定されます。契約席数は1以上、次回請求予定額は0以上として保存され、契約期間の終了日は開始日以降にしてください。外部Customer ID / Subscription IDは、Stripe IDなどの参照値のみを登録し、秘密値は入れないでください。
+手動更新では、契約ステータスと支払方法は画面の選択肢に限定されます。支払方法はStripe、請求書払い、銀行振込、その他から選べます。契約席数は1以上、次回請求予定額は0以上として保存され、契約期間の終了日は開始日以降にしてください。請求連絡先メールはメール形式で保存し、外部Customer ID / Subscription IDはStripe IDなどの参照値のみを登録し、秘密値は入れないでください。
 
 `STRIPE_WEBHOOK_SECRET` を設定すると、Stripeから `POST /api/billing/webhook` に送られるイベントの `Stripe-Signature` を検証できます。受信したイベントは契約情報へ反映され、決済イベントログで処理状態を確認できます。内部連携や手動テストでは `BILLING_WEBHOOK_SECRET` と `x-billing-webhook-secret` ヘッダーも利用できます。
 
@@ -283,7 +301,13 @@ owner/admin/manager が利用できます。
 owner/adminは、集計条件を指定したうえで「共有レポートを作成」を押すと、月次レポートのスナップショットを保存できます。
 作成された共有URLはログイン不要で閲覧できるため、クライアント名や案件情報など共有範囲に注意してください。
 必要に応じてアクセスコードを設定できます。設定する場合は8文字以上にしてください。アクセスコード付きの共有レポートは、公開ページとPDFダウンロード時にコード入力が必要です。コード本文は保存されず、URLにも含めません。共有先へURLとは別経路で伝えてください。有効期限は今日以降、対象期間の終了日は開始日以降で指定します。
-共有レポート画面と管理画面の共有レポート一覧から、PDFもダウンロードできます。PDFにはサマリー、主要指標、改善提案、業務別・AIツール別・テンプレート別・クライアント別の内訳が含まれます。
+共有レポート画面と管理画面の共有レポート一覧から、PDFもダウンロードできます。PDFにはサマリー、主要指標、改善提案、業務別・AIツール別・テンプレート別・クライアント別の内訳が含まれます。共有URLを止めたい場合は削除ではなく「失効」を使えます。失効中のレポートは共有URL、PDF、外部APIで閲覧できません。必要に応じて「再公開」で公開状態に戻せます。失効/再公開は監査ログに記録されます。
+
+公開URLの閲覧、PDFダウンロード、アクセスコード認証の成功/失敗は、対象レポート、IP/User-Agentとともに監査ログへ記録されます。アクセスコード本文は保存・記録しません。
+
+`NOTIFICATION_DISPATCH_SECRET` を設定すると、cronやジョブワーカーから `POST /api/reports/monthly/generate` を実行できます。bodyを空にした場合は前月分を対象にし、組織ごとの共有レポートを自動作成して `monthly_report_created` 通知を作成します。`dispatch` を `false` にしない限り、作成後に外部通知キューも処理します。
+
+同じシークレットで `POST /api/reports/retention/expire` を実行すると、期限切れまたは組織の保持期間を超えた共有レポートを失効できます。`dryRun: true` を指定すると候補だけを返し、実際には失効しません。`organizationId` を指定すると対象組織を絞れます。
 
 共有レポートで保存される内容:
 
@@ -558,6 +582,9 @@ owner/adminは画面上部のCSVボタンから、次のデータを出力でき
 - 利用ログCSV
 - 申請CSV
 - 効果測定CSV
+- 監査ログCSV
+- 通知送信ログCSV
+- 決済イベントCSV
 
 CSV出力は監査ログに記録されます。manager/reviewer/member/viewerはCSV出力できません。
 

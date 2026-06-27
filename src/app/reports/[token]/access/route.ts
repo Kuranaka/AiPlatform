@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
+import { writePublicReportAuditLog } from "@/lib/report-audit";
 import {
   createReportAccessGrant,
   normalizeReportAccessCode,
@@ -20,7 +21,15 @@ export async function POST(
   const { token } = await params;
   const snapshot = await prisma.reportSnapshot.findUnique({
     where: { shareToken: token },
-    select: { accessCodeHash: true, expiresAt: true, status: true },
+    select: {
+      id: true,
+      organizationId: true,
+      title: true,
+      shareToken: true,
+      accessCodeHash: true,
+      expiresAt: true,
+      status: true,
+    },
   });
 
   const reportUrl = new URL(`/reports/${token}`, request.url);
@@ -33,8 +42,18 @@ export async function POST(
   const formData = await request.formData();
   const code = normalizeReportAccessCode(formData.get("code"));
   if (!verifyReportAccessCode(snapshot.accessCodeHash, code)) {
+    await writePublicReportAuditLog({
+      snapshot,
+      headers: request.headers,
+      action: "PUBLIC_REPORT_ACCESS_DENIED",
+    });
     return NextResponse.redirect(failureUrl, { status: 303 });
   }
+  await writePublicReportAuditLog({
+    snapshot,
+    headers: request.headers,
+    action: "PUBLIC_REPORT_ACCESS_GRANTED",
+  });
 
   const response = NextResponse.redirect(reportUrl, { status: 303 });
   response.cookies.set(reportAccessGrantCookieName(token), createReportAccessGrant(token), {

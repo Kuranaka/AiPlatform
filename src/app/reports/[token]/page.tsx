@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { prisma } from "@/lib/prisma";
+import { writePublicReportAuditLog } from "@/lib/report-audit";
 import { reportAccessGrantCookieName, verifyReportAccessGrant } from "@/lib/report-access";
 
 export const dynamic = "force-dynamic";
@@ -125,6 +126,7 @@ export default async function SharedReportPage({
   const { token } = await params;
   const query = await searchParams;
   const cookieStore = await cookies();
+  const headerStore = await headers();
   const snapshot = await prisma.reportSnapshot.findUnique({
     where: { shareToken: token },
     include: { organization: true, createdBy: true },
@@ -144,6 +146,11 @@ export default async function SharedReportPage({
   if (!accessGranted) {
     return <AccessCodeGate token={token} invalid={query?.accessError === "1"} />;
   }
+  await writePublicReportAuditLog({
+    snapshot,
+    headers: headerStore,
+    action: "PUBLIC_REPORT_VIEWED",
+  });
 
   const metrics = asRecord(snapshot.metrics);
   const breakdowns = asBreakdowns(snapshot.breakdowns);

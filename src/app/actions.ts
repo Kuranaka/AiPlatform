@@ -121,8 +121,12 @@ const allowedNotificationChannelTypes = new Set(["email", "slack", "chatwork", "
 const allowedNotificationEventTypes = new Set([
   "usage_request_created",
   "usage_request_reviewed",
+  "usage_log_high_risk_created",
+  "usage_log_human_review_missing",
+  "training_completion_pending",
   "creative_review_human_review_recommended",
   "creative_review_status_updated",
+  "monthly_report_created",
 ]);
 
 function normalizeNotificationChannelType(value: string) {
@@ -188,6 +192,7 @@ const allowedSubscriptionStatuses = new Set([
   "incomplete",
   "incomplete_expired",
 ]);
+const allowedPaymentMethods = new Set(["stripe", "manual_invoice", "bank_transfer", "other"]);
 
 function normalizeSubscriptionStatus(value: string) {
   const status = value.trim().toLowerCase();
@@ -195,6 +200,23 @@ function normalizeSubscriptionStatus(value: string) {
     throw new Error("契約ステータスが不正です。");
   }
   return status;
+}
+
+function normalizePaymentMethod(value: string) {
+  const paymentMethod = value.trim().toLowerCase() || "manual_invoice";
+  if (!allowedPaymentMethods.has(paymentMethod)) {
+    throw new Error("支払方法が不正です。");
+  }
+  return paymentMethod;
+}
+
+function normalizeOptionalEmail(value: string) {
+  const email = value.trim();
+  if (!email) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("請求連絡先メールアドレスが不正です。");
+  }
+  return email;
 }
 
 function positiveInt(formData: FormData, key: string, fallback: number) {
@@ -205,6 +227,14 @@ function positiveInt(formData: FormData, key: string, fallback: number) {
 function nonNegativeInt(formData: FormData, key: string, fallback: number) {
   const value = Math.round(numberValue(formData, key, fallback));
   return Math.max(0, value);
+}
+
+function retentionDays(formData: FormData, key: string, fallback: number) {
+  const value = Math.round(numberValue(formData, key, fallback));
+  if (!Number.isFinite(value) || value < 30 || value > 3650) {
+    throw new Error("データ保持期間は30日から3650日の範囲で指定してください。");
+  }
+  return value;
 }
 
 function normalizeExternalBillingId(value: string) {
@@ -583,6 +613,18 @@ async function reviewerRecipientIds(organizationId: string, excludeUserId?: stri
   return recipients.map((recipient) => recipient.id);
 }
 
+async function trainingRecipientIds(organizationId: string, requiredFor?: Role | null) {
+  const recipients = await prisma.user.findMany({
+    where: {
+      organizationId,
+      ...(requiredFor ? { role: requiredFor } : {}),
+    },
+    select: { id: true },
+  });
+
+  return recipients.map((recipient) => recipient.id);
+}
+
 async function createNotifications({
   organizationId,
   userIds,
@@ -685,6 +727,17 @@ export async function login(formData: FormData) {
     user && !isPasswordHash(user.passwordHash) && user.passwordHash === password;
 
   if (!user || (!verifyPassword(password, user.passwordHash) && !legacyPasswordMatches)) {
+    if (user) {
+      await writeAuditLog({
+        organizationId: user.organizationId,
+        userId: user.id,
+        action: "LOGIN_FAILED",
+        resourceType: "session",
+        resourceId: user.id,
+        detail: `${user.email} のメール/パスワードログインに失敗しました。`,
+        afterData: auditData({ email: user.email, reason: "invalid_credentials" }),
+      });
+    }
     redirect("/login?error=1");
   }
 
@@ -1464,14 +1517,32 @@ export async function createTraining(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
   const requiredFor = text(formData, "requiredFor");
+  const targetRole = requiredFor ? (requiredFor as Role) : null;
 
-  await prisma.trainingCourse.create({
+  const training = await prisma.trainingCourse.create({
     data: {
       organizationId: user.organizationId,
       title: text(formData, "title"),
       description: text(formData, "description"),
-      requiredFor: requiredFor ? (requiredFor as Role) : null,
+      requiredFor: targetRole,
     },
+  });
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "TRAINING_CREATED",
+    resourceType: "training_course",
+    resourceId: training.id,
+    detail: `${training.title} の研修を作成しました。`,
+    afterData: auditData(training),
+  });
+  await createNotifications({
+    organizationId: user.organizationId,
+    userIds: await trainingRecipientIds(user.organizationId, targetRole),
+    type: "training_completion_pending",
+    title: "未完了の研修があります",
+    body: `${training.title} の受講・完了登録をお願いします。`,
+    actionHref: "#training",
   });
   refresh();
 }
@@ -1676,6 +1747,7 @@ export async function createUsageLog(formData: FormData) {
       riskIncident: boolValue(formData, "riskIncident"),
       riskMemo: text(formData, "riskMemo"),
     },
+    include: { tool: true },
   });
   await writeAuditLog({
     organizationId: user.organizationId,
@@ -1685,6 +1757,27 @@ export async function createUsageLog(formData: FormData) {
     resourceId: log.id,
     detail: `${log.workType} のAI利用ログを作成しました。`,
   });
+  const reviewerIds = await reviewerRecipientIds(user.organizationId, user.id);
+  if (log.riskIncident || log.tool?.riskLevel === RiskLevel.HIGH) {
+    await createNotifications({
+      organizationId: user.organizationId,
+      userIds: reviewerIds,
+      type: "usage_log_high_risk_created",
+      title: "高リスクのAI利用ログが登録されました",
+      body: `${user.name} が ${log.workType} の利用ログを登録しました。リスクメモと入力データ種別を確認してください。`,
+      actionHref: "#logs",
+    });
+  }
+  if (!log.humanReviewed) {
+    await createNotifications({
+      organizationId: user.organizationId,
+      userIds: reviewerIds,
+      type: "usage_log_human_review_missing",
+      title: "人間レビュー未実施のAI利用ログがあります",
+      body: `${user.name} が登録した ${log.workType} の利用ログは人間レビュー未実施です。`,
+      actionHref: "#logs",
+    });
+  }
   refresh();
 }
 
@@ -1718,6 +1811,7 @@ export async function updateUsageLog(formData: FormData) {
       riskIncident: boolValue(formData, "riskIncident"),
       riskMemo: text(formData, "riskMemo"),
     },
+    include: { tool: true },
   });
   await writeAuditLog({
     organizationId: user.organizationId,
@@ -1729,6 +1823,27 @@ export async function updateUsageLog(formData: FormData) {
     beforeData: auditData(existing),
     afterData: auditData(log),
   });
+  const reviewerIds = await reviewerRecipientIds(user.organizationId, user.id);
+  if ((log.riskIncident && !existing.riskIncident) || (log.tool?.riskLevel === RiskLevel.HIGH && existing.toolId !== log.toolId)) {
+    await createNotifications({
+      organizationId: user.organizationId,
+      userIds: reviewerIds,
+      type: "usage_log_high_risk_created",
+      title: "高リスクのAI利用ログが更新されました",
+      body: `${user.name} が ${log.workType} の利用ログを高リスクとして更新しました。`,
+      actionHref: "#logs",
+    });
+  }
+  if (!log.humanReviewed && existing.humanReviewed) {
+    await createNotifications({
+      organizationId: user.organizationId,
+      userIds: reviewerIds,
+      type: "usage_log_human_review_missing",
+      title: "人間レビュー未実施のAI利用ログがあります",
+      body: `${user.name} が ${log.workType} の利用ログを人間レビュー未実施として更新しました。`,
+      actionHref: "#logs",
+    });
+  }
   refresh();
 }
 
@@ -1966,6 +2081,37 @@ export async function updateNotificationChannel(formData: FormData) {
   refresh();
 }
 
+export async function updateOrganizationSettings(formData: FormData) {
+  const user = await requireUser();
+  assertAdmin(user.role);
+
+  const existing = await prisma.organization.findUnique({ where: { id: user.organizationId } });
+  if (!existing) {
+    throw new Error("対象の組織が見つかりません。");
+  }
+
+  const organization = await prisma.organization.update({
+    where: { id: user.organizationId },
+    data: {
+      dataRetentionDays: retentionDays(formData, "dataRetentionDays", existing.dataRetentionDays),
+      securityContactEmail: normalizeOptionalEmail(text(formData, "securityContactEmail")),
+      securityNotes: text(formData, "securityNotes") || null,
+    },
+  });
+
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: "ORGANIZATION_SETTINGS_UPDATED",
+    resourceType: "organization",
+    resourceId: organization.id,
+    detail: `${organization.name} のデータ保持・セキュリティ連絡先設定を更新しました。`,
+    beforeData: auditData(existing),
+    afterData: auditData(organization),
+  });
+  refresh();
+}
+
 export async function updateOrganizationSubscription(formData: FormData) {
   const user = await requireUser();
   assertAdmin(user.role);
@@ -2000,6 +2146,8 @@ export async function updateOrganizationSubscription(formData: FormData) {
       currentPeriodStart,
       currentPeriodEnd,
       nextBillingAmount: nonNegativeInt(formData, "nextBillingAmount", billingPlan.monthlyPrice),
+      paymentMethod: normalizePaymentMethod(text(formData, "paymentMethod")),
+      billingContactEmail: normalizeOptionalEmail(text(formData, "billingContactEmail")),
       externalCustomerId: normalizeExternalBillingId(text(formData, "externalCustomerId")),
       externalSubscriptionId: normalizeExternalBillingId(text(formData, "externalSubscriptionId")),
       notes: text(formData, "notes"),
@@ -2626,6 +2774,62 @@ export async function createMonthlyReportSnapshot(formData: FormData) {
       periodEnd,
       shareToken: snapshot.shareToken,
       accessProtected: Boolean(accessCodeHash),
+    }),
+  });
+  await createNotifications({
+    organizationId: user.organizationId,
+    userIds: await reviewerRecipientIds(user.organizationId),
+    type: "monthly_report_created",
+    title: "月次AI活用レポートが作成されました",
+    body: `${snapshot.title} の共有レポートを確認できます。`,
+    actionHref: `/reports/${snapshot.shareToken}`,
+  });
+  refresh();
+}
+
+export async function updateReportSnapshotStatus(formData: FormData) {
+  const user = await requireUser();
+  assertAdmin(user.role);
+
+  const id = text(formData, "id");
+  const status = text(formData, "status");
+  if (status !== "published" && status !== "expired") {
+    throw new Error("共有レポートのステータスが不正です。");
+  }
+
+  const existing = await prisma.reportSnapshot.findUnique({ where: { id } });
+  if (!existing || existing.organizationId !== user.organizationId) {
+    throw new Error("対象の共有レポートが見つかりません。");
+  }
+
+  const snapshot = await prisma.reportSnapshot.update({
+    where: { id, organizationId: user.organizationId },
+    data: { status },
+  });
+
+  await writeAuditLog({
+    organizationId: user.organizationId,
+    userId: user.id,
+    action: status === "published" ? "REPORT_SNAPSHOT_PUBLISHED" : "REPORT_SNAPSHOT_EXPIRED",
+    resourceType: "report_snapshot",
+    resourceId: snapshot.id,
+    detail:
+      status === "published"
+        ? `${snapshot.title} の共有レポートを公開状態に戻しました。`
+        : `${snapshot.title} の共有レポートを手動で失効しました。`,
+    beforeData: auditData({
+      id: existing.id,
+      title: existing.title,
+      shareToken: existing.shareToken,
+      status: existing.status,
+      expiresAt: existing.expiresAt,
+    }),
+    afterData: auditData({
+      id: snapshot.id,
+      title: snapshot.title,
+      shareToken: snapshot.shareToken,
+      status: snapshot.status,
+      expiresAt: snapshot.expiresAt,
     }),
   });
   refresh();

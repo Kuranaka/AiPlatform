@@ -2,7 +2,26 @@ import crypto from "node:crypto";
 
 import { prisma } from "@/lib/prisma";
 
-const ALLOWED_API_KEY_SCOPES = new Set(["read:reports"]);
+const ALLOWED_API_KEY_SCOPES = new Set([
+  "read:reports",
+  "read:clients",
+  "read:tools",
+  "read:policies",
+  "read:templates",
+  "read:marketplace_assets",
+  "read:training",
+  "read:requests",
+  "read:usage_logs",
+  "read:metrics",
+  "read:audit_logs",
+  "read:billing",
+  "read:creative_reviews",
+  "write:requests",
+  "write:usage_logs",
+  "write:creative_reviews",
+  "write:training_completions",
+  "write:marketplace_installs",
+]);
 const ALLOWED_API_KEY_STATUSES = new Set(["active", "disabled", "expired"]);
 
 function hashApiKey(value: string) {
@@ -42,6 +61,48 @@ export function apiKeyFromRequest(request: Request) {
   return request.headers.get("x-api-key")?.trim() ?? "";
 }
 
+function auditData(value: unknown) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function markExpiredApiKey(key: {
+  id: string;
+  organizationId: string;
+  name: string;
+  keyPrefix: string;
+  status: string;
+  expiresAt: Date | null;
+}) {
+  if (key.status === "expired") return;
+  const updated = await prisma.apiKey.update({
+    where: { id: key.id },
+    data: { status: "expired" },
+  });
+  await prisma.auditLog.create({
+    data: {
+      organizationId: key.organizationId,
+      action: "API_KEY_EXPIRED_ON_USE",
+      resourceType: "api_key",
+      resourceId: key.id,
+      detail: `期限切れAPIキー ${key.name} の利用を拒否し、ステータスを expired に更新しました。`,
+      beforeData: auditData({
+        id: key.id,
+        name: key.name,
+        keyPrefix: key.keyPrefix,
+        status: key.status,
+        expiresAt: key.expiresAt,
+      }),
+      afterData: auditData({
+        id: updated.id,
+        name: updated.name,
+        keyPrefix: updated.keyPrefix,
+        status: updated.status,
+        expiresAt: updated.expiresAt,
+      }),
+    },
+  });
+}
+
 export async function requireExternalApiKey(request: Request, requiredScope: string) {
   const secret = apiKeyFromRequest(request);
 
@@ -62,6 +123,7 @@ export async function requireExternalApiKey(request: Request, requiredScope: str
   }
 
   if (key.expiresAt && key.expiresAt < new Date()) {
+    await markExpiredApiKey(key);
     return { ok: false as const, status: 401, message: "API key expired" };
   }
 

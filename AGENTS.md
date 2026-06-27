@@ -10,20 +10,21 @@
 - shadcn/ui 相当のローカルUIコンポーネント
 - Prisma 7
 - PostgreSQL
-- 認証はローカルDBのメール/パスワード簡易認証。パスワードは `passwordHash` にscryptハッシュとして保存し、平文保存しない。セッションCookieは `AUTH_SESSION_SECRET` または `SESSION_SECRET` でHMAC署名し、本番環境では `AUTH_SESSION_SECRET` を必須にし、Cookieには `Secure` を付ける。
+- 認証はローカルDBのメール/パスワード簡易認証。パスワードは `passwordHash` にscryptハッシュとして保存し、平文保存しない。セッションCookieは `AUTH_SESSION_SECRET` または `SESSION_SECRET` でHMAC署名し、本番環境では `AUTH_SESSION_SECRET` を必須にし、Cookieには `Secure` を付ける。ログイン成功、既存ユーザーのメール/パスワード失敗、設定が特定できるSSO失敗は監査ログに残す。パスワード、OIDCコード、ID/アクセストークン、シークレット本文は監査ログに残さない。
 
 ## 重要なドメイン方針
 
 - 広告会社向けの文脈を常に維持すること。
 - UI文言や初期データでは、広告文案、LP、SNS投稿、バナー、動画台本、媒体審査、薬機法、景表法、クライアント確認、著作権、肖像権、未公開キャンペーン情報を自然に反映すること。
-- このSaaSはDLPや監視ツールではない。プロンプト本文の実監視、ブラウザ拡張、AI API連携、Slack連携、SSO、決済、メール通知、PDF出力はMVP範囲外。
+- このSaaSはDLPや監視ツールではない。プロンプト本文の実監視、AI APIによる自動判定、DLP/Shadow AI検知、外部サービスの常時監視はMVP範囲外。通知、OIDC SSO、決済、PDF出力、Chrome拡張ヘルパーは本番ADRに向けた土台として実装済みのため、各機能の制約に従って扱うこと。
 - 通知はアプリ内通知と外部通知キューを実装済み。メールはSMTP環境変数で送信し、Slack、Chatwork、Teams、Webhookは `secretRef` に対応する環境変数URLへPOSTする送信ジョブを実装済み。`NOTIFICATION_DISPATCH_SECRET` を設定すると、cron/ジョブから `POST /api/notifications/dispatch` をBearerまたは `x-notification-dispatch-secret` で実行できる。
 - 外部通知チャネル設定と送信予定ログは実装済み。Webhook URLやAPIトークンはDBへ直接保存せず、`secretRef` に環境変数名やシークレット名だけを保存すること。送信失敗時は `NotificationDelivery.errorMessage` に理由を残すこと。
-- 契約/プラン管理は、社内管理、Stripe Checkout、Customer Portal、外部決済Webhook受信ログまで実装済み。`STRIPE_SECRET_KEY` と `STRIPE_PRICE_<PLAN_CODE>` または `BillingPlan.externalPriceId` でCheckoutへ遷移し、`externalCustomerId` があればCustomer Portalへ遷移できる。Stripe Webhookは `STRIPE_WEBHOOK_SECRET` で `Stripe-Signature` を検証してから契約情報へ反映する。内部連携や手動テスト用に `BILLING_WEBHOOK_SECRET` と `x-billing-webhook-secret` も利用できる。Webhookは処理対象イベントを限定し、受信ログへ保存するStripe payloadは契約反映に必要な最小項目へ正規化すること。
-- SSO設定と外部APIキー管理は実装済み。OIDC SSOは `/api/auth/oidc/start` と `/api/auth/oidc/callback` でログインでき、対象ドメインの既存ユーザー照合またはユーザー作成を行う。OIDCはPKCE S256を使い、callbackではDiscoveryの `jwks_uri` からIDトークン署名を検証し、issuer、audience、exp/nbf、nonce、未検証メールを確認する。SAML認証フローは未接続。シークレット本文はDBへ保存せず、SSOは `secretRef` / `certificateRef`、APIキーは `keyPrefix` と `keyHash` のみを保存すること。外部APIキー本文は `/api/api-keys/create` の作成完了画面で一度だけ表示し、監査ログやDBに本文を残さないこと。APIキー作成完了HTMLはinline scriptなしのCSP付き画面にすること。外部APIは `read:reports` スコープで共有レポート取得のみ実装済み。
+- 契約/プラン管理は、社内管理、支払方法/請求連絡先、Stripe Checkout、Customer Portal、外部決済Webhook受信ログまで実装済み。支払方法は `stripe`, `manual_invoice`, `bank_transfer`, `other` に限定し、請求連絡先はメール形式で検証する。`STRIPE_SECRET_KEY` と `STRIPE_PRICE_<PLAN_CODE>` または `BillingPlan.externalPriceId` でCheckoutへ遷移し、`externalCustomerId` があればCustomer Portalへ遷移できる。Stripe Webhookは `STRIPE_WEBHOOK_SECRET` で `Stripe-Signature` を検証してから契約情報へ反映する。内部連携や手動テスト用に `BILLING_WEBHOOK_SECRET` と `x-billing-webhook-secret` も利用できる。Webhookは処理対象イベントを限定し、受信ログへ保存するStripe payloadは契約反映に必要な最小項目へ正規化すること。
+- SSO設定と外部APIキー管理は実装済み。OIDC SSOは `/api/auth/oidc/start` と `/api/auth/oidc/callback` でログインでき、対象ドメインの既存ユーザー照合またはユーザー作成を行う。Google Workspace向けには `/api/auth/google/start` から既存OIDCフローへ入れる。OIDCはPKCE S256を使い、callbackではDiscoveryの `jwks_uri` からIDトークン署名を検証し、issuer、audience、exp/nbf、nonce、未検証メールを確認する。SAML認証フローは未接続。シークレット本文はDBへ保存せず、SSOは `secretRef` / `certificateRef`、APIキーは `keyPrefix` と `keyHash` のみを保存すること。外部APIキー本文は `/api/api-keys/create` の作成完了画面で一度だけ表示し、監査ログやDBに本文を残さないこと。APIキー作成完了HTMLはinline scriptなしのCSP付き画面にすること。外部APIは `read:reports`, `read:clients`, `read:tools`, `read:policies`, `read:templates`, `read:marketplace_assets`, `read:training`, `read:requests`, `read:usage_logs`, `read:metrics`, `read:audit_logs`, `read:billing`, `read:creative_reviews`, `write:requests`, `write:usage_logs`, `write:creative_reviews`, `write:training_completions`, `write:marketplace_installs` スコープで、共有レポート、クライアント/案件、AIツール台帳、社内AI利用ルール、プロンプトテンプレート、組織内資産カタログ、研修、AI利用申請ステータス、AI利用ログ、KPI、監査ログ、契約/請求、広告表現チェックの参照、AI利用申請作成、AI利用ログ登録、広告表現チェック作成、研修完了同期、公開済み資産の展開を実装済み。成功した外部API参照/作成/同期/展開はAPIキーprefix、対象リソース、IP/User-Agentを監査ログへ記録し、APIキー本文は残さない。外部APIで作成した申請、レビュー対象ログ、広告表現チェックも既存の通知キューに載せること。広告表現チェックAPIもAI APIを使わずルールベースで、法的判断として断定しない。`NOTIFICATION_DISPATCH_SECRET` を設定すると、cron/ジョブから `POST /api/api-keys/expire` を実行し、期限切れのactive APIキーを `expired` に更新して監査ログへ記録できる。期限切れキーが外部APIで使われた場合も、拒否時に `expired` へ同期して監査ログへ記録する。
 - 導入支援パッケージ管理は本番ADRのConsulting-enabled SaaS方針に合わせた土台として実装済み。`ImplementationPackage` と `ImplementationTask` は必ず `organizationId` で分離し、タスク担当者を設定する場合は同一組織の `User` か検証すること。
 - テンプレート資産マーケットプレイスは本番ADRのTemplate as Asset方針に合わせた組織内資産カタログとして実装済み。`MarketplaceAsset` は `organizationId` で分離し、外部販売・決済・組織横断配布は未接続として扱うこと。展開処理ではプロンプトテンプレート、社内ルール、研修、ロードマップの既存モデルへコピーし、元資産を破壊しないこと。
-- 月次AI活用レポート共有は `ReportSnapshot` に作成時点の集計JSONを保存し、`shareToken` 付きの `/reports/[token]` でログイン不要閲覧し、`/reports/[token]/pdf` でPDF出力できる土台として実装済み。任意のアクセスコードを `accessCodeHash` として保存でき、コード付きレポートは `/reports/[token]/access` で照合後、短命httpOnly Cookieで公開ページ/PDFの閲覧を許可する。アクセスコードをURLクエリに載せないこと。共有URLとPDFはクライアント名などを含み得るため、作成導線はowner/admin限定にし、削除で失効できるようにすること。メール送信は未接続。
+- 月次AI活用レポート共有は `ReportSnapshot` に作成時点の集計JSONを保存し、`shareToken` 付きの `/reports/[token]` でログイン不要閲覧し、`/reports/[token]/pdf` でPDF出力できる土台として実装済み。任意のアクセスコードを `accessCodeHash` として保存でき、コード付きレポートは `/reports/[token]/access` で照合後、短命httpOnly Cookieで公開ページ/PDFの閲覧を許可する。アクセスコードをURLクエリに載せないこと。アクセスコード本文は監査ログに残さないこと。公開URL閲覧、PDFダウンロード、アクセスコード認証成功/失敗、外部API参照は対象レポートとIP/User-Agentを監査ログへ記録する。共有URLとPDFはクライアント名などを含み得るため、作成導線はowner/admin限定にし、`status` の `published` / `expired` で手動失効・再公開できるようにすること。削除は完全な失効として扱う。`NOTIFICATION_DISPATCH_SECRET` を設定すると、cron/ジョブから `POST /api/reports/monthly/generate` を実行して前月分の共有レポートを自動作成し、`monthly_report_created` 通知と外部通知送信まで進められる。
+- 組織設定では `Organization.dataRetentionDays`, `securityContactEmail`, `securityNotes` に保持方針とセキュリティ連絡先を保存する。これは本番ADRのエンタープライズ運用設定に向けた台帳であり、DLP、Shadow AI検知、ページ本文やプロンプト本文の常時監視ではない。変更はowner/admin限定で、監査ログに変更前後を残すこと。`NOTIFICATION_DISPATCH_SECRET` を設定すると、cron/ジョブから `POST /api/reports/retention/expire` を実行して、期限切れまたは保持期間超過の共有レポートを `expired` にし、共有URL/PDF/APIの公開を止められる。この処理は利用ログや監査ログを物理削除しない。
 - Chrome拡張ヘルパーは `chrome-extension/` に実装済み。これは監視/DLP/Shadow AI検知ではなく、社内ルール、テンプレート、利用申請、利用ログ、広告表現チェックへの導線と、ユーザー操作時だけの選択テキスト一時保存に限定すること。ページ本文やプロンプト本文の常時収集、自動送信、ブラウザ履歴収集は実装しない。
 - 全ルートには `next.config.ts` の `headers()` で `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy` を付与する。CSPを追加する場合は、既存のAPIキー作成完了HTMLなどinline scriptを使う画面への影響を確認してから行うこと。
 - AI活用診断と広告表現チェックはAI APIを使わず、ルールベースで実装すること。
@@ -250,7 +251,7 @@ seed上の表示名は以下。
 - メイン画面は [src/app/page.tsx](src/app/page.tsx) にセクション単位で実装されている。
 - 認証、現在ユーザー取得、ロール検証は [src/lib/auth.ts](src/lib/auth.ts) を使うこと。
 - Prisma Client は [src/lib/prisma.ts](src/lib/prisma.ts) を使うこと。各ファイルで新規にPrismaClientを作らないこと。
-- CSV出力は [src/app/api/export/[type]/route.ts](src/app/api/export/[type]/route.ts) の既存パターンに合わせること。CSV出力はadmin限定で、監査ログにIP/User-Agentを含めて記録する。
+- CSV出力は [src/app/api/export/[type]/route.ts](src/app/api/export/[type]/route.ts) の既存パターンに合わせること。CSV出力はadmin限定で、監査ログにIP/User-Agentを含めて記録する。利用ログ、申請、効果測定、監査ログ、通知送信ログ、決済イベントCSVを実装済み。
 - DB接続確認は [src/app/api/health/db/route.ts](src/app/api/health/db/route.ts) を使うこと。
 - UIは既存のB2B SaaS管理画面のトーンに合わせること。
 - 過度な装飾、ランディングページ風ヒーロー、説明過多なオンボーディング文言は避けること。
